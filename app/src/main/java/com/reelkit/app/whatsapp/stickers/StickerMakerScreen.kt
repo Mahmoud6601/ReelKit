@@ -1,4 +1,4 @@
-﻿package com.reelkit.app.whatsapp.stickers
+package com.reelkit.app.whatsapp.stickers
 
 import android.app.Activity
 import android.media.MediaMetadataRetriever
@@ -20,6 +20,7 @@ import com.reelkit.app.data.db.ReelKitDatabase
 import com.reelkit.app.data.db.StickerPackEntity
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
+import com.reelkit.app.ui.components.ReelKitTopBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -28,7 +29,7 @@ import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null) {
+fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repository = remember { StickerPackRepository(context, db) }
@@ -58,7 +59,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null) {
         }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(R.string.sticker_maker), style = MaterialTheme.typography.headlineSmall)
+        ReelKitTopBar(stringResource(R.string.sticker_maker), onBack)
         OutlinedButton(onClick = { picker.launch("video/*") }, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(if (video == null) R.string.choose_video else R.string.choose_another_video))
         }

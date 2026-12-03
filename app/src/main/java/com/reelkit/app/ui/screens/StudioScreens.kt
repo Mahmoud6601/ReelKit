@@ -133,7 +133,7 @@ fun HomeScreen(container: AppContainer, navigate: (ReelKitRoute) -> Unit) {
         }
         item { SectionHeader(stringResource(R.string.recent_outputs), trailing = { TextButtonLabel(stringResource(R.string.open_library)) { navigate(ReelKitRoute.Library) } }) }
         if (recent.isEmpty()) item { EmptyStateCard(stringResource(R.string.empty_outputs)) }
-        else items(recent.take(4), key = { it.id }) { MediaRow(it) }
+        else items(recent.take(4), key = { it.id }) { MediaRow(it) { navigate(ReelKitRoute.Library) } }
         item {
             StudioCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -147,6 +147,19 @@ fun HomeScreen(container: AppContainer, navigate: (ReelKitRoute) -> Unit) {
             }
         }
         item { Spacer(Modifier.height(4.dp)) }
+    }
+}
+
+@Composable
+private fun MediaRow(item: MediaItemEntity, onClick: () -> Unit) {
+    StudioCard {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(Icons.Rounded.VideoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${item.mediaType.name} · ${item.sourceTool}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
@@ -179,79 +192,6 @@ fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
 }
 
 private data class ToolSpec(val title: Int, val subtitle: Int, val icon: ImageVector, val route: ReelKitRoute, val accent: Color = ReelKitPalette.coral)
-
-@Composable
-fun LibraryScreen(container: AppContainer) {
-    var query by remember { mutableStateOf("") }
-    var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
-    val mediaItems by remember(query, selectedCollectionId) {
-        when {
-            query.isNotBlank() -> container.database.mediaDao().search(query)
-            selectedCollectionId != null -> container.database.mediaDao().byCollection(selectedCollectionId!!)
-            else -> container.database.mediaDao().observeRecent()
-        }
-    }.collectAsStateWithLifecycle(emptyList())
-    val collections by container.database.collectionDao().observeAll().collectAsStateWithLifecycle(emptyList())
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        ReelKitTopBar(stringResource(R.string.library))
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), placeholder = { Text(stringResource(R.string.search_library)) }, leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.search)) }, singleLine = true, shape = RoundedCornerShape(18.dp))
-        Text(stringResource(R.string.collections), style = MaterialTheme.typography.titleLarge)
-        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            item { CollectionChip(stringResource(R.string.all_media), selectedCollectionId == null) { selectedCollectionId = null } }
-            items(collections, key = { it.id }) { collection -> CollectionChip(collection, selectedCollectionId == collection.id) { selectedCollectionId = collection.id } }
-        }
-        SectionHeader(stringResource(R.string.all_media))
-        if (mediaItems.isEmpty()) EmptyStateCard(if (query.isBlank()) stringResource(R.string.empty_library) else stringResource(R.string.empty_collection), Modifier.weight(1f))
-        else LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) { items(mediaItems, key = { it.id }) { MediaRow(it) } }
-    }
-}
-
-@Composable
-private fun CollectionChip(collection: CollectionEntity, selected: Boolean, onClick: () -> Unit) {
-    val localized = when (collection.name) {
-        "Favorites" -> R.string.favorites
-        "Recipes" -> R.string.recipes
-        "Workouts" -> R.string.workouts
-        "Work" -> R.string.work
-        "Memes" -> R.string.memes
-        else -> null
-    }
-    CollectionChip(localized?.let { stringResource(it) } ?: collection.name, selected, onClick)
-}
-
-@Composable
-private fun CollectionChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = RoundedCornerShape(50), color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = .16f) else MaterialTheme.colorScheme.surfaceVariant) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(17.dp), tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary)
-            Text(label, style = MaterialTheme.typography.labelLarge, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-        }
-    }
-}
-
-@Composable
-private fun MediaRow(item: MediaItemEntity) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(18.dp)) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            VideoThumbnailPlaceholder()
-            Column(Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.sourceTool, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-fun VaultScreen(container: AppContainer) {
-    val media by container.database.mediaDao().observeVault().collectAsStateWithLifecycle(emptyList())
-    Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        ReelKitTopBar(stringResource(R.string.vault))
-        ToolHeroCard(stringResource(R.string.empty_vault), stringResource(R.string.vault_desc), ReelKitPalette.violet, { Icon(Icons.Rounded.Shield, contentDescription = null, tint = ReelKitPalette.violet) })
-        if (media.isEmpty()) EmptyStateCard(stringResource(R.string.empty_vault), Modifier.fillMaxWidth())
-        else media.forEach { MediaRow(it) }
-    }
-}
 
 @Composable
 fun ToolScreen(route: ReelKitRoute, sharedIntent: Intent?, onBack: () -> Unit) {

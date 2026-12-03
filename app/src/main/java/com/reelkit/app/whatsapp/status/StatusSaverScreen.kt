@@ -6,6 +6,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -30,11 +32,12 @@ import com.reelkit.app.data.prefs.UserPreferencesRepository
 import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.ui.components.VideoPlayerCard
+import com.reelkit.app.ui.components.ReelKitTopBar
 import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
-fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool:(String,Uri)->Unit) {
+fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool:(String,Uri)->Unit, onBack: () -> Unit = {}) {
     val context= LocalContext.current; val scope= rememberCoroutineScope(); var source by remember { mutableStateOf(StatusSource.WHATSAPP) }; var videoTab by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf<StatusListing>(StatusListing.PermissionRequired) }; var selected by remember { mutableStateOf<Uri?>(null) }; var error by remember { mutableStateOf<String?>(null) }
     val repository= remember(context,prefs) { WhatsAppStatusRepository(context,prefs) }
@@ -42,7 +45,7 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool:(String,Uri)-
     val picker= rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result -> result.data?.data?.let { uri -> scope.launch { runCatching { repository.acceptTree(source,uri) }.onFailure { error=it.message }; listing=repository.list(source) } } }
     LaunchedEffect(source) { listing=repository.list(source) }
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.status_saver),style=MaterialTheme.typography.headlineSmall)
+        ReelKitTopBar(stringResource(R.string.status_saver), onBack)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) { StatusSource.entries.forEachIndexed { i,s -> SegmentedButton(selected=s==source,onClick={source=s},shape=SegmentedButtonDefaults.itemShape(i,StatusSource.entries.size)) { Text(stringResource(when(s){StatusSource.WHATSAPP->R.string.whatsapp;StatusSource.BUSINESS->R.string.whatsapp_business;StatusSource.CUSTOM->R.string.custom_folder})) } } }
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Button(onClick={ videoTab=false },modifier=Modifier.weight(1f)) { Text(stringResource(R.string.images)) }
@@ -67,7 +70,7 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool:(String,Uri)-
             Button(onClick={scope.launch { runCatching { val f=copyUri(context,uri); MediaStoreSaver.save(context,f,if(videoTab)SavedMediaKind.VIDEO else SavedMediaKind.IMAGE,"status_saver") }.onFailure { error=it.message } }},Modifier.fillMaxWidth()) { Text(stringResource(R.string.save_to_gallery)) }
             OutlinedButton(onClick={ runCatching { val file=copyUri(context,uri); MediaStoreSaver.shareFile(context,MediaStoreSaver.shareUriForFile(context,file),if(videoTab)"video/*" else "image/*") }.onFailure { error=it.message } },Modifier.fillMaxWidth()) { Text(stringResource(R.string.share)) }
             Text(stringResource(R.string.open_in_tool),style=MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) { listOf(R.string.split_status,R.string.compress_video,R.string.make_sticker,R.string.audio_extractor,R.string.vault).forEachIndexed { index,label -> TextButton(onClick={selected=null;onOpenTool(listOf("tool/status-splitter","tool/video-compressor","tool/sticker-maker","tool/audio-extractor","vault")[index],uri)}) { Text(stringResource(label)) } } }
+            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)) { listOf(R.string.split_status,R.string.compress_video,R.string.audio_extractor,R.string.vertical_blur,R.string.quick_edit,R.string.frame_grabber,R.string.make_sticker,R.string.voice_tools,R.string.vault).forEachIndexed { index,label -> TextButton(onClick={selected=null;onOpenTool(listOf("tool/status-splitter","tool/video-compressor","tool/audio-extractor","tool/vertical-blur","tool/quick-edit","tool/frame-grabber","tool/sticker-maker","tool/voice-tools","vault")[index],uri)}) { Text(stringResource(label)) } } }
         }
     } }
 }

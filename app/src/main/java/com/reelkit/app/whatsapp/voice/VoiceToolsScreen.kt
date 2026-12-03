@@ -1,4 +1,4 @@
-﻿package com.reelkit.app.whatsapp.voice
+package com.reelkit.app.whatsapp.voice
 
 import android.app.Activity
 import android.net.Uri
@@ -21,6 +21,7 @@ import com.reelkit.app.ads.AdManager
 import com.reelkit.app.data.prefs.UserPreferencesRepository
 import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.SavedMediaKind
+import com.reelkit.app.ui.components.ReelKitTopBar
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.io.File
@@ -43,7 +44,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
     val previewPlayer = remember(input) { input?.let { ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(it)); prepare() } } }
     DisposableEffect(previewPlayer) { onDispose { previewPlayer?.release() } }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(R.string.voice_tools), style = MaterialTheme.typography.headlineSmall)
+        ReelKitTopBar(stringResource(R.string.voice_tools), onBack)
         TabRow(selectedTabIndex = tab) {
             listOf(R.string.convert, R.string.merge, R.string.audiogram_video).forEachIndexed { index, label ->
                 Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(label)) })
