@@ -21,5 +21,5 @@ class AppContainer(context: Context) {
             }
         })
         .build()
-    val processingJobs = ProcessingJobManager.get(context)
+    val processingJobs = ProcessingJobManager(context.applicationContext)
 }

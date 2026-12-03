@@ -23,28 +23,50 @@ sealed interface ProcessingJobState {
     data object Cancelled : ProcessingJobState
 }
 
-class ProcessingJobManager private constructor(private val context: Context) {
+class ProcessingJobManager(private val context: Context) {
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mutableState = MutableStateFlow<ProcessingJobState>(ProcessingJobState.Idle)
     val state: StateFlow<ProcessingJobState> = mutableState.asStateFlow()
+    private val serviceIntent by lazy { Intent(appContext, MediaProcessingService::class.java) }
     private var active: Job? = null
     private var cleanup: (() -> Unit)? = null
-    fun start(title: String, cleanupPartial: (() -> Unit)? = null, work: suspend (update: (Float, String) -> Unit) -> String) {
-        if (active?.isActive == true) return
-        val id = UUID.randomUUID().toString(); cleanup = cleanupPartial
-        ContextCompat.startForegroundService(context, Intent(context, MediaProcessingService::class.java).setAction(MediaProcessingService.ACTION_START).putExtra(MediaProcessingService.EXTRA_TITLE, title))
+
+    fun start(title: String, cleanupPartial: (() -> Unit)? = null, work: suspend (update: (Float, String) -> Unit) -> String): String? {
+        if (active?.isActive == true) return null
+        val id = UUID.randomUUID().toString()
+        cleanup = cleanupPartial
+        runCatching {
+            ContextCompat.startForegroundService(
+                appContext,
+                Intent(serviceIntent).setAction(MediaProcessingService.ACTION_START).putExtra(MediaProcessingService.EXTRA_TITLE, title),
+            )
+        }
         active = scope.launch {
             mutableState.value = ProcessingJobState.Running(id, title, 0f, "")
-            try { val result = work { progress, step -> mutableState.value = ProcessingJobState.Running(id, title, progress.coerceIn(0f, 1f), step) }; mutableState.value = ProcessingJobState.Completed(id, result) }
-            catch (_: CancellationException) { cleanup?.invoke(); mutableState.value = ProcessingJobState.Cancelled }
-            catch (e: Exception) { cleanup?.invoke(); mutableState.value = ProcessingJobState.Failed(id, e.message ?: "Processing failed") }
-            finally { cleanup = null; context.startService(Intent(context, MediaProcessingService::class.java).setAction(MediaProcessingService.ACTION_STOP)) }
+            try {
+                val result = work { progress, step ->
+                    mutableState.value = ProcessingJobState.Running(id, title, progress.coerceIn(0f, 1f), step)
+                }
+                mutableState.value = ProcessingJobState.Completed(id, result)
+            } catch (_: CancellationException) {
+                cleanup?.invoke()
+                mutableState.value = ProcessingJobState.Cancelled
+            } catch (e: Exception) {
+                cleanup?.invoke()
+                mutableState.value = ProcessingJobState.Failed(id, e.message ?: "Processing failed")
+            } finally {
+                cleanup = null
+                runCatching {
+                    appContext.stopService(serviceIntent)
+                }
+            }
         }
+        return id
     }
-    suspend fun cancel() { active?.cancelAndJoin(); active = null }
-    fun updateNotificationState(): StateFlow<ProcessingJobState> = state
-    companion object {
-        @Volatile private var instance: ProcessingJobManager? = null
-        fun get(context: Context): ProcessingJobManager = instance ?: synchronized(this) { instance ?: ProcessingJobManager(context.applicationContext).also { instance = it } }
+
+    suspend fun cancel() {
+        active?.cancelAndJoin()
+        active = null
     }
 }

@@ -198,7 +198,17 @@ object AudioTranscoder {
             } ?: return FloatArray(bars)
             val format = extractor.getTrackFormat(track)
             val mime = format.getString(MediaFormat.KEY_MIME) ?: return FloatArray(bars)
-            val durationUs = format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
+            val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
+            } else {
+                val retriever = android.media.MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, uri)
+                    (retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 1_000L) * 1_000L
+                } finally {
+                    retriever.release()
+                }.coerceAtLeast(1L)
+            }
             extractor.selectTrack(track)
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(format, null, null, 0)

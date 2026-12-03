@@ -2,12 +2,29 @@
 
 import java.security.MessageDigest
 import java.security.SecureRandom
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 object PinSecurity {
     const val MAX_ATTEMPTS = 5
     const val LOCKOUT_MS = 30_000L
+    private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
+    private const val PBKDF2_ITERATIONS = 100_000
+    private const val KEY_LENGTH_BITS = 256
+
     fun generateSalt(): ByteArray = ByteArray(16).also(SecureRandom()::nextBytes)
-    fun hashPin(pin: String, salt: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(salt + pin.toByteArray(Charsets.UTF_8))
-    fun verifyPin(pin: String, salt: ByteArray, expectedHash: ByteArray): Boolean = MessageDigest.isEqual(hashPin(pin, salt), expectedHash)
-    fun isLocked(nowMs: Long, lockoutUntilMs: Long) = nowMs < lockoutUntilMs
+
+    fun hashPin(pin: String, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(pin.toCharArray(), salt, PBKDF2_ITERATIONS, KEY_LENGTH_BITS)
+        return try {
+            SecretKeyFactory.getInstance(PBKDF2_ALGORITHM).generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
+    }
+
+    fun verifyPin(pin: String, salt: ByteArray, expectedHash: ByteArray): Boolean =
+        MessageDigest.isEqual(hashPin(pin, salt), expectedHash)
+
+    fun isLocked(nowMs: Long, lockoutUntilMs: Long): Boolean = nowMs < lockoutUntilMs
 }

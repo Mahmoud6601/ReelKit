@@ -58,11 +58,15 @@ class ReelKitEndToEndEnginesTest {
     }
 
     @Test fun mediaValidatorInspectsVideoAudioAndSilentTracks() {
-        val info = playable(fixtures.landscape)
-        assertTrue(info.hasAudio)
-        assertEquals(640, info.width)
-        assertEquals(360, info.height)
-        assertTrue(info.durationMs >= 5_000)
+        for (targetUri in listOf(uri(fixtures.landscape), Uri.fromFile(fixtures.landscape))) {
+            val info = MediaValidator.inspect(context, targetUri)
+            assertTrue("Expected valid metadata for $targetUri", info is MediaValidationResult.Valid)
+            val meta = (info as MediaValidationResult.Valid).info
+            assertTrue(meta.hasAudio)
+            assertEquals(640, meta.width)
+            assertEquals(360, meta.height)
+            assertTrue(meta.durationMs >= 5_000)
+        }
         val silent = playable(fixtures.silent)
         assertFalse(silent.hasAudio)
         assertTrue(silent.durationMs in 2_800..3_300)
@@ -79,11 +83,21 @@ class ReelKitEndToEndEnginesTest {
         }
     }
 
-    @Test fun videoCompressorExportsValidMp4() = engine {
+    @Test fun videoCompressorExportsValidLandscapeAndPortraitMp4() = engine {
         val source = inspect(fixtures.landscape)
         val plan = CompressionCalculator.calculate(source.durationMs, source.sizeBytes, source.width, source.height, CompressionPreset.SPACE_SAVER, 2f)
-        val file = VideoCompressorEngine.compress(context, uri(fixtures.landscape), output("compressed.mp4"), plan)
-        assertTrue(playable(file).hasVideo)
+        val file = VideoCompressorEngine.compress(context, uri(fixtures.landscape), output("compressed.mp4"), plan, source.width, source.height)
+        val outInfo = playable(file)
+        assertTrue(outInfo.hasVideo)
+        assertTrue(outInfo.width > outInfo.height)
+
+        val portrait = Media3Export.export(context, uri(fixtures.landscape), output("src_portrait.mp4"), effects = VerticalBlurEngine.verticalEffect(720))
+        val portraitMeta = inspect(portrait)
+        val pPlan = CompressionCalculator.calculate(portraitMeta.durationMs, portraitMeta.sizeBytes, portraitMeta.width, portraitMeta.height, CompressionPreset.SPACE_SAVER, 2f)
+        val compressedPortrait = VideoCompressorEngine.compress(context, uri(portrait), output("compressed_portrait.mp4"), pPlan, portraitMeta.width, portraitMeta.height)
+        val cpInfo = playable(compressedPortrait)
+        assertTrue("Portrait compression flipped orientation: ${cpInfo.width}x${cpInfo.height}", cpInfo.height > cpInfo.width)
+        assertTrue(cpInfo.width % 2 == 0 && cpInfo.height % 2 == 0)
     }
 
     @Test fun audioExtractorProducesAacAndRealJump3rMp3AndRejectsSilentInput() = engine {
@@ -139,12 +153,17 @@ class ReelKitEndToEndEnginesTest {
         }
     }
 
-    @Test fun stickerMakerProducesBoundedAnimatedWebPAndTray() = engine {
-        val result = AnimatedWebPEncoder.encode(context, uri(fixtures.landscape), output("sticker.webp"), output("tray.webp"), 0, 2_000, caption = "ReelKit")
+    @Test fun stickerMakerProducesBoundedAnimatedWebPAndPngTray() = engine {
+        val result = AnimatedWebPEncoder.encode(context, uri(fixtures.landscape), output("sticker.webp"), output("tray.png"), 0, 2_000, caption = "ReelKit")
         assertTrue(result.sticker.length() in 1..512_000)
         assertTrue(result.tray.length() in 1..51_200)
         assertEquals(512, result.width)
         assertEquals(512, result.height)
+        val trayBytes = result.tray.readBytes()
+        assertEquals(0x89.toByte(), trayBytes[0])
+        assertEquals('P'.code.toByte(), trayBytes[1])
+        assertEquals('N'.code.toByte(), trayBytes[2])
+        assertEquals('G'.code.toByte(), trayBytes[3])
         val bytes = result.sticker.readBytes()
         assertEquals("RIFF", String(bytes, 0, 4, Charsets.US_ASCII))
         assertEquals("WEBPVP8X", String(bytes, 8, 8, Charsets.US_ASCII))
@@ -162,28 +181,42 @@ class ReelKitEndToEndEnginesTest {
         assertEquals(2 * result.fps, chunks.count { it == "ANMF" })
         val tray = BitmapFactory.decodeFile(result.tray.absolutePath)
         assertNotNull(tray)
+        assertEquals(96, tray.width)
+        assertEquals(96, tray.height)
         tray.recycle()
         val db = Room.inMemoryDatabaseBuilder(context, ReelKitDatabase::class.java).build()
         val id = "test_${UUID.randomUUID().toString().replace("-", "")}"
         try {
+            val repo = StickerPackRepository(context, db)
             db.stickerDao().savePack(StickerPackEntity(id, "Test", "ReelKit", result.tray.absolutePath))
-            StickerMakerEngine(StickerPackRepository(context, db)).generate(id, result)
-            val saved = db.stickerDao().items(id).first().single()
-            assertArrayEquals(bytes, File(saved.uriString).readBytes())
+            StickerMakerEngine(repo).generate(id, result)
+            repo.padToThree(id)
+            val all = db.stickerDao().items(id).first()
+            assertEquals(3, all.size)
+            all.forEach { item ->
+                val itemBytes = File(item.uriString).readBytes()
+                assertEquals("WEBPVP8X", String(itemBytes, 8, 8, Charsets.US_ASCII))
+            }
+            assertArrayEquals(bytes, File(all.first().uriString).readBytes())
         } finally { db.close(); File(context.filesDir, "stickers/$id").deleteRecursively() }
     }
 
-    @Test fun voiceMergeAndAudiogramHaveRealAudioAndPortraitVideo() = engine {
+    @Test fun voiceMergeAndAudiogramHaveRealAudioAndBothAspectRatios() = engine {
         val merged = VoiceToolsEngine.merge(context, fixtures.audio.map(::uri), output("merged.m4a"))
         val audio = inspect(merged)
         assertTrue(audio.hasAudio)
         assertFalse(audio.hasVideo)
         assertTrue("Merged duration ${audio.durationMs}", audio.durationMs in 3_700..4_400)
-        val movie = AudiogramRenderer.render(context, uri(merged), output("audiogram.mp4"), title = "ReelKit")
-        val info = playable(movie)
-        assertTrue(info.hasAudio)
-        assertEquals(720, info.width)
-        assertEquals(1280, info.height)
+        val portraitMovie = AudiogramRenderer.render(context, uri(merged), output("audiogram_916.mp4"), square = false, title = "ReelKit")
+        val pInfo = playable(portraitMovie)
+        assertTrue(pInfo.hasAudio)
+        assertEquals(720, pInfo.width)
+        assertEquals(1280, pInfo.height)
+        val squareMovie = AudiogramRenderer.render(context, uri(merged), output("audiogram_11.mp4"), square = true, theme = 2, title = "Square")
+        val sInfo = playable(squareMovie)
+        assertTrue(sInfo.hasAudio)
+        assertEquals(720, sInfo.width)
+        assertEquals(720, sInfo.height)
     }
 
     @Test fun androidKeystoreVaultPreservesEveryByte() {
@@ -251,9 +284,15 @@ class ReelKitEndToEndEnginesTest {
             context.contentResolver.query(Uri.parse("$base/metadata"), null, null, null, null).use { cursor ->
                 assertNotNull(cursor)
                 val c = checkNotNull(cursor)
+                assertTrue(c.getColumnIndex("sticker_pack_publisher_email") >= 0)
+                assertTrue(c.getColumnIndex("sticker_pack_privacy_policy_website") >= 0)
                 val column = c.getColumnIndexOrThrow("sticker_pack_identifier")
+                val versionCol = c.getColumnIndexOrThrow("image_data_version")
                 var found = false
-                while (c.moveToNext()) if (c.getString(column) == id) found = true
+                while (c.moveToNext()) if (c.getString(column) == id) {
+                    found = true
+                    assertTrue(c.getString(versionCol).startsWith("1_"))
+                }
                 assertTrue("Inserted pack absent from metadata", found)
             }
             context.contentResolver.query(Uri.parse("$base/stickers/$id"), null, null, null, null).use { cursor ->
@@ -261,6 +300,7 @@ class ReelKitEndToEndEnginesTest {
                 assertEquals(1, c.count)
                 assertTrue(c.moveToFirst())
                 assertEquals(sticker.name, c.getString(c.getColumnIndexOrThrow("sticker_file_name")))
+                assertEquals("test", c.getString(c.getColumnIndexOrThrow("sticker_accessibility_text")))
             }
             for (file in listOf(sticker, tray)) {
                 context.contentResolver.openAssetFileDescriptor(Uri.parse("$base/stickers_asset/$id/${file.name}"), "r").use { descriptor ->

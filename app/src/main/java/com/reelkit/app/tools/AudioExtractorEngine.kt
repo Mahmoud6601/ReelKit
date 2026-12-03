@@ -28,14 +28,14 @@ object AudioExtractorEngine {
 enum class RingtoneResult { SET, PERMISSION_REQUIRED, OEM_REJECTED }
 object RingtoneHelper {
     fun requestWriteSettings(context: Context) {
-        if (Build.VERSION.SDK_INT >= 23 && !Settings.System.canWrite(context)) {
+        if (!Settings.System.canWrite(context)) {
             val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }
     }
 
     suspend fun saveAndSet(context: Context, file: File): RingtoneResult {
-        if (Build.VERSION.SDK_INT >= 23 && !Settings.System.canWrite(context)) { requestWriteSettings(context); return RingtoneResult.PERMISSION_REQUIRED }
+        if (!Settings.System.canWrite(context)) { requestWriteSettings(context); return RingtoneResult.PERMISSION_REQUIRED }
         return try {
             val uri = MediaStoreSaver.save(context, file, SavedMediaKind.RINGTONE, "audio-extractor")
             RingtoneManager.setActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE, uri)

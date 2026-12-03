@@ -40,4 +40,14 @@ class CompressionCalculatorTest {
         }
         assertEquals(200_000, plan(CompressionPreset.WHATSAPP_OPTIMAL, mb, 1_200_000).videoBitrate)
     }
+
+    @Test fun outputDimensionsPreserveOrientationAndEvenSizes() {
+        assertEquals(1280 to 720, CompressionCalculator.outputDimensions(1920, 1080, 720))
+        val (pw, ph) = CompressionCalculator.outputDimensions(1080, 1920, 720)
+        assertEquals(720, pw)
+        assertEquals(1280, ph)
+        assertTrue(pw % 2 == 0 && ph % 2 == 0)
+        val (oddW, oddH) = CompressionCalculator.outputDimensions(719, 1281, 480)
+        assertTrue(oddH > oddW && oddW % 2 == 0 && oddH % 2 == 0)
+    }
 }

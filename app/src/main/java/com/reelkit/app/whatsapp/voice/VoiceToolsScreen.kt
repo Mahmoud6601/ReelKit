@@ -4,91 +4,297 @@ import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.reelkit.app.R
 import com.reelkit.app.ads.AdBannerSlot
 import com.reelkit.app.ads.AdManager
 import com.reelkit.app.data.prefs.UserPreferencesRepository
 import com.reelkit.app.media.MediaStoreSaver
+import com.reelkit.app.media.MediaValidationResult
+import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.ui.components.ReelKitTopBar
-import kotlinx.coroutines.flow.first
+import com.reelkit.app.ui.components.VideoPlayerCard
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
 fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesRepository, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     var tab by remember { mutableIntStateOf(0) }
     var input by remember { mutableStateOf(initialUri) }
     var selectedAudio by remember { mutableStateOf(listOf<Uri>()) }
     var result by remember { mutableStateOf<File?>(null) }
     var isVideo by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var theme by remember { mutableIntStateOf(0) }
+    var square by remember { mutableStateOf(false) }
+    var audiogramTitle by remember { mutableStateOf("") }
     var mp3 by remember { mutableStateOf(false) }
     val unlocked by preferences.preferences.collectAsState(initial = null)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { input = it; result = null }
-    val multi = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selectedAudio = it; result = null }
-    val previewPlayer = remember(input) { input?.let { ExoPlayer.Builder(context).build().apply { setMediaItem(MediaItem.fromUri(it)); prepare() } } }
-    DisposableEffect(previewPlayer) { onDispose { previewPlayer?.release() } }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ReelKitTopBar(stringResource(R.string.voice_tools), onBack)
-        TabRow(selectedTabIndex = tab) {
-            listOf(R.string.convert, R.string.merge, R.string.audiogram_video).forEachIndexed { index, label ->
-                Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(label)) })
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { input = it; result = null; message = null } }
+    val multi = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) { selectedAudio = it; result = null; message = null } }
+
+    var previewPlaying by remember(input) { mutableStateOf(false) }
+    val previewPlayer = remember(input) {
+        input?.let {
+            ExoPlayer.Builder(context).build().apply {
+                setMediaItem(MediaItem.fromUri(it))
+                prepare()
             }
         }
-        when (tab) {
-            0 -> {
-                OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.choose_audio)) }
-                input?.let { TextButton(onClick = { previewPlayer?.let { player -> if(player.isPlaying) player.pause() else player.play() } }) { Text(stringResource(if(previewPlayer?.isPlaying == true) R.string.pause else R.string.play)) } }
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) { Text(stringResource(R.string.mp3), Modifier.weight(1f)); Switch(checked = mp3, onCheckedChange = { mp3 = it }) }
-                Button(enabled = input != null, onClick = { scope.launch { runCatching { val ext = if (mp3) "mp3" else "m4a"; VoiceToolsEngine.convert(context, input!!, File(context.cacheDir, "voice_${System.currentTimeMillis()}.$ext"), mp3) }.onSuccess { result = it; isVideo = false }.onFailure { message = it.message } } }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(if (mp3) R.string.convert_mp3 else R.string.convert_m4a)) }
+    }
+    DisposableEffect(previewPlayer) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                previewPlaying = isPlaying
             }
-            1 -> {
-                OutlinedButton(onClick = { multi.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.choose_multiple_audio)) }
-                selectedAudio.forEachIndexed { index, uri ->
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(uri.lastPathSegment.orEmpty(), Modifier.weight(1f), maxLines = 1)
-                        TextButton(enabled = index > 0, onClick = { selectedAudio = selectedAudio.toMutableList().also { val v=it.removeAt(index); it.add(index-1,v) } }) { Text("↑") }
-                        TextButton(enabled = index < selectedAudio.lastIndex, onClick = { selectedAudio = selectedAudio.toMutableList().also { val v=it.removeAt(index); it.add(index+1,v) } }) { Text("↓") }
+        }
+        previewPlayer?.addListener(listener)
+        onDispose {
+            previewPlayer?.removeListener(listener)
+            previewPlayer?.release()
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ReelKitTopBar(stringResource(R.string.voice_tools), onBack)
+                TabRow(selectedTabIndex = tab) {
+                    listOf(R.string.convert, R.string.merge, R.string.audiogram_video).forEachIndexed { index, label ->
+                        Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(label)) })
                     }
                 }
-                Button(enabled = selectedAudio.size >= 2, onClick = { scope.launch { runCatching { VoiceToolsEngine.merge(context, selectedAudio, File(context.cacheDir, "merged_${System.currentTimeMillis()}.m4a")) }.onSuccess { result=it; isVideo=false }.onFailure { message=it.message } } }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.merge_voice_notes)) }
-            }
-            else -> {
-                OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.choose_audio)) }
-                Text(stringResource(R.string.audiogram_theme))
-                AudiogramRenderer.themes.forEachIndexed { index, name ->
-                    val isUnlocked = index < 3 || name in (unlocked?.unlockedAudiogramThemes ?: emptySet())
-                    OutlinedButton(onClick = {
-                        if (isUnlocked) theme = index
-                        else (context as? Activity)?.let { activity -> AdManager.showRewardedAd(activity, { scope.launch { preferences.unlockAudiogramTheme(name); theme=index } }, { scope.launch { preferences.unlockAudiogramTheme(name); theme=index } }) } ?: run { scope.launch { preferences.unlockAudiogramTheme(name); theme=index } }
-                    }, modifier = Modifier.fillMaxWidth()) { Text((if (theme==index) "✓ " else "") + name + if(isUnlocked) "" else " · "+context.getString(R.string.unlock_theme)) }
+                when (tab) {
+                    0 -> {
+                        OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.choose_audio))
+                        }
+                        input?.let {
+                            TextButton(onClick = { previewPlayer?.let { p -> if (p.isPlaying) p.pause() else p.play() } }) {
+                                Text(stringResource(if (previewPlaying) R.string.pause else R.string.play))
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.mp3), Modifier.weight(1f))
+                            Switch(checked = mp3, onCheckedChange = { mp3 = it })
+                        }
+                        Button(
+                            enabled = !busy && input != null,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    message = null
+                                    runCatching {
+                                        val ext = if (mp3) "mp3" else "m4a"
+                                        VoiceToolsEngine.convert(context, input!!, File(context.cacheDir, "voice_${System.currentTimeMillis()}.$ext"), mp3)
+                                    }.onSuccess { result = it; isVideo = false }
+                                        .onFailure { message = it.message }
+                                    busy = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(if (mp3) R.string.convert_mp3 else R.string.convert_m4a)) }
+                    }
+                    1 -> {
+                        OutlinedButton(onClick = { multi.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.choose_multiple_audio))
+                        }
+                        selectedAudio.forEachIndexed { index, uri ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(uri.lastPathSegment.orEmpty(), Modifier.weight(1f), maxLines = 1)
+                                TextButton(enabled = index > 0, onClick = {
+                                    selectedAudio = selectedAudio.toMutableList().also { val v = it.removeAt(index); it.add(index - 1, v) }
+                                }) { Text("↑") }
+                                TextButton(enabled = index < selectedAudio.lastIndex, onClick = {
+                                    selectedAudio = selectedAudio.toMutableList().also { val v = it.removeAt(index); it.add(index + 1, v) }
+                                }) { Text("↓") }
+                            }
+                        }
+                        Button(
+                            enabled = !busy && selectedAudio.size >= 2,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    message = null
+                                    runCatching {
+                                        VoiceToolsEngine.merge(context, selectedAudio, File(context.cacheDir, "merged_${System.currentTimeMillis()}.m4a"))
+                                    }.onSuccess { result = it; isVideo = false }
+                                        .onFailure { message = it.message }
+                                    busy = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.merge_voice_notes)) }
+                    }
+                    else -> {
+                        OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.choose_audio))
+                        }
+                        OutlinedTextField(
+                            value = audiogramTitle,
+                            onValueChange = { audiogramTitle = it },
+                            label = { Text(stringResource(R.string.audiogram_title_hint)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Text(stringResource(R.string.audiogram_format))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(!square, { square = false }, label = { Text(stringResource(R.string.format_vertical_9_16)) })
+                            FilterChip(square, { square = true }, label = { Text(stringResource(R.string.format_square_1_1)) })
+                        }
+                        Text(stringResource(R.string.audiogram_theme))
+                        AudiogramRenderer.themes.forEachIndexed { index, name ->
+                            val isUnlocked = index < 3 || name in (unlocked?.unlockedAudiogramThemes ?: emptySet())
+                            OutlinedButton(
+                                onClick = {
+                                    if (isUnlocked) {
+                                        theme = index
+                                    } else {
+                                        val activity = context as? Activity
+                                        if (activity != null) {
+                                            AdManager.showRewardedAd(
+                                                activity = activity,
+                                                onReward = {
+                                                    scope.launch { preferences.unlockAudiogramTheme(name) }
+                                                    theme = index
+                                                },
+                                                onDismissedWithoutReward = {
+                                                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.reward_watch_full)) }
+                                                },
+                                                onUnavailable = {
+                                                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.reward_unavailable)) }
+                                                },
+                                            )
+                                        } else {
+                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.reward_unavailable)) }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text((if (theme == index) "✓ " else "") + name + if (isUnlocked) "" else " · " + context.getString(R.string.unlock_theme))
+                            }
+                        }
+                        Button(
+                            enabled = !busy && input != null,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    message = null
+                                    runCatching {
+                                        AudiogramRenderer.render(
+                                            context,
+                                            input!!,
+                                            File(context.cacheDir, "audiogram_${System.currentTimeMillis()}.mp4"),
+                                            square = square,
+                                            theme = theme,
+                                            title = audiogramTitle.ifBlank { "ReelKit" },
+                                        )
+                                    }.onSuccess { result = it; isVideo = true }
+                                        .onFailure { message = it.message }
+                                    busy = false
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.create_audiogram)) }
+                    }
                 }
-                Button(enabled = input != null, onClick = { scope.launch { runCatching { AudiogramRenderer.render(context,input!!,File(context.cacheDir,"audiogram_${System.currentTimeMillis()}.mp4"),theme=theme) }.onSuccess { result=it; isVideo=true }.onFailure { message=it.message } } }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.create_audiogram)) }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                result?.let { file ->
+                    if (isVideo && file.isFile) {
+                        VideoPlayerCard(Uri.fromFile(file))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            val meta = MediaValidator.inspect(context, Uri.fromFile(file)) as? MediaValidationResult.Valid
+                                            MediaStoreSaver.save(
+                                                context,
+                                                file,
+                                                if (isVideo) SavedMediaKind.VIDEO else SavedMediaKind.AUDIO,
+                                                "voice_tools",
+                                                durationMs = meta?.info?.durationMs,
+                                                width = meta?.info?.width,
+                                                height = meta?.info?.height,
+                                            )
+                                        }
+                                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                        snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
+                                    }.onFailure { message = it.message }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(stringResource(R.string.save)) }
+                        OutlinedButton(
+                            onClick = {
+                                MediaStoreSaver.shareFile(
+                                    context,
+                                    MediaStoreSaver.shareUriForFile(context, file),
+                                    if (isVideo) "video/mp4" else "audio/*",
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(stringResource(R.string.share)) }
+                    }
+                }
+                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Spacer(Modifier.height(8.dp))
             }
+            AdBannerSlot(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         }
-        result?.let { file ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { scope.launch { runCatching { MediaStoreSaver.save(context,file,if(isVideo) SavedMediaKind.VIDEO else SavedMediaKind.AUDIO,"voice_tools") }.onFailure { message=it.message } } }) { Text(stringResource(R.string.save)) }
-                OutlinedButton(onClick = { MediaStoreSaver.shareFile(context,MediaStoreSaver.shareUriForFile(context,file),if(isVideo) "video/mp4" else "audio/*") }) { Text(stringResource(R.string.share)) }
-            }
-        }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Spacer(Modifier.height(24.dp))
-        AdBannerSlot()
+        SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
     }
 }

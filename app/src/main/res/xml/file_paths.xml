@@ -1,3 +1,6 @@
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <cache-path name="cache" path="." /><files-path name="files" path="." /><external-files-path name="external_files" path="." />
+    <cache-path name="cache" path="." />
+    <files-path name="library" path="library/" />
+    <files-path name="stickers" path="stickers/" />
+    <external-files-path name="external_files" path="." />
 </paths>

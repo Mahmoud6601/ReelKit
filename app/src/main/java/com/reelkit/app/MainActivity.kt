@@ -1,13 +1,13 @@
 package com.reelkit.app
 
-import android.os.Bundle
 import android.content.Intent
+import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reelkit.app.data.prefs.UserPreferences
 import com.reelkit.app.ui.navigation.ReelKitApp
 import com.reelkit.app.ui.theme.ReelKitTheme
@@ -17,12 +17,21 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        sharedIntent = intent
+        if (savedInstanceState == null) {
+            sharedIntent = intent
+        }
         val container = (application as ReelKitApplication).container
         setContent {
             val preferences = container.preferences.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences()).value
             ReelKitTheme(preferences.themeMode) {
-                ReelKitApp(container = container, sharedIntent = sharedIntent)
+                ReelKitApp(
+                    container = container,
+                    sharedIntent = sharedIntent,
+                    onSharedIntentHandled = {
+                        sharedIntent = null
+                        setIntent(Intent(Intent.ACTION_MAIN))
+                    },
+                )
             }
         }
     }

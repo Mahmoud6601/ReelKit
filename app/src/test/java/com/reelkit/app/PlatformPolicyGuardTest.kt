@@ -13,8 +13,13 @@ class PlatformPolicyGuardTest {
             "HTTPS://YOUTUBE.COM/shorts/123", "  https://youtu.be/abc  ", "Watch this https://youtu.be/abc123",
             "http://youtube.com/embed/abc", "https://www.youtube.com/live/abc", "https://gaming.youtube.com/abc",
             "https://youtube-nocookie.com/embed/abc", "https://sub.yt.be/abc", "https://sub.youtu.be/abc",
-            "https://googlevideo.com/video.mp4?x=1", "https://www.youtube.com/playlist?list=abc"
-        ).forEach { assertEquals(it, LinkCheckResult.BlockedYouTube, PlatformPolicyGuard.check(it)) }
+            "https://googlevideo.com/video.mp4?x=1", "https://www.youtube.com/playlist?list=abc",
+            "https://youtubekids.com/watch?v=abc", "https://youtubei.googleapis.com/youtubei/v1/player",
+            "https://i.ytimg.com/vi/abc/hqdefault.jpg", "https://youtube.googleapis.com/youtube/v3/videos"
+        ).forEach {
+            assertEquals(it, LinkCheckResult.BlockedYouTube, PlatformPolicyGuard.check(it))
+            assertTrue(it, PlatformPolicyGuard.isBlockedUrl(it))
+        }
     }
 
     @Test fun classifiesSupportedPlatformsAndDirectMedia() {

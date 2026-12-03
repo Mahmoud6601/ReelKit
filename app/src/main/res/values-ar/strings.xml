@@ -1,40 +1,257 @@
 <resources>
     <string name="app_name">ريل كِت</string>
-    <string name="home">الرئيسية</string><string name="tools">الأدوات</string><string name="library">المكتبة</string><string name="vault">الخزنة</string>
-    <string name="settings">الإعدادات</string><string name="welcome_back">استوديو إبداعك</string><string name="studio_subtitle">اصنع المزيد من كل لحظة.</string>
-    <string name="quick_paste">ألصق رابط فيديو</string><string name="paste">لصق</string><string name="quick_actions">إجراءات سريعة</string><string name="see_all">عرض الكل</string>
-    <string name="recent_outputs">أحدث الملفات</string><string name="storage_cache">التخزين والذاكرة المؤقتة</string><string name="cache_used">الملفات المؤقتة</string><string name="open_library">فتح المكتبة</string>
-    <string name="split_status">تقسيم الحالة</string><string name="compress_video">ضغط الفيديو</string><string name="save_link">حفظ رابط</string><string name="make_sticker">إنشاء ملصق</string><string name="status_saver">حافظ الحالات</string>
-    <string name="video_reels">الفيديو والريلز</string><string name="whatsapp_tools">أدوات واتساب</string><string name="link_audio">استوديو الروابط والصوت</string>
-    <string name="link_saver">حفظ الروابط</string><string name="status_splitter">تقسيم الحالة</string><string name="video_compressor">ضاغط الفيديو</string><string name="audio_extractor">استخراج الصوت</string><string name="vertical_blur">تمويه عمودي</string><string name="quick_edit">تحرير سريع</string><string name="frame_grabber">استخراج لقطة</string><string name="sticker_maker">صانع الملصقات</string><string name="voice_tools">أدوات الصوت</string>
-    <string name="link_saver_sub">حفظ الفيديوهات من الروابط العامة المدعومة</string><string name="status_splitter_sub">تقسيم المقاطع الطويلة إلى أجزاء مناسبة للحالة</string><string name="compressor_sub">تقليل حجم الملف مع الحفاظ على الجودة</string><string name="audio_extractor_sub">استخراج المسارات الصوتية من الفيديو</string><string name="vertical_blur_sub">ملاءمة المقاطع الأفقية للشاشات العمودية</string><string name="quick_edit_sub">قص مقطع وتجهيزه بسرعة</string><string name="frame_grabber_sub">حفظ لقطة واضحة من فيديو</string><string name="status_saver_sub">تنظيم الحالات التي يمكنك الوصول إليها</string><string name="sticker_maker_sub">تحويل الصور إلى ملصقات للمحادثات</string><string name="voice_tools_sub">تحويل المقاطع الصوتية وتجهيزها</string>
-    <string name="coming_soon">ستتوفر في تحديث قادم</string><string name="search">بحث</string><string name="search_library">ابحث في مكتبتك</string><string name="collections">المجموعات</string><string name="all_media">كل الوسائط</string><string name="empty_outputs">ستظهر إبداعاتك هنا</string><string name="empty_library">مكتبتك جاهزة لأول إبداع</string><string name="empty_vault">مساحتك الخاصة جاهزة</string><string name="vault_desc">احتفظ بوسائطك الشخصية في مكان محمي.</string>
-    <string name="language">اللغة</string><string name="system">لغة النظام</string><string name="english">English</string><string name="arabic">العربية</string><string name="appearance">المظهر</string><string name="dark">داكن</string><string name="light">فاتح</string>
-    <string name="clear_cache">مسح الملفات المؤقتة</string><string name="cache_cleared">تم مسح الملفات المؤقتة</string><string name="about">حول ريل كِت</string><string name="version">الإصدار %1$s</string><string name="privacy">الخصوصية والمعالجة</string><string name="privacy_detail">تعالج الأدوات المحلية الوسائط على هذا الجهاز. لا يدعم ريل كِت التنزيل من يوتيوب.</string><string name="ownership">حقوق النشر والملكية</string><string name="ownership_detail">أنشئ واحفظ وشارك الوسائط التي تملكها أو لديك إذن باستخدامها فقط. احترم حقوق المبدعين وشروط المنصات.</string><string name="disclaimer_accept">فهمت</string><string name="close">إغلاق</string><string name="cancel">إلغاء</string><string name="ok">حسنًا</string>
-    <string name="processing">جارٍ تجهيز الاستوديو…</string><string name="browse">استعراض الوسائط</string><string name="output_actions">إجراءات الملف</string><string name="share">مشاركة</string><string name="save">حفظ</string><string name="empty_collection">لا يوجد شيء هنا بعد</string><string name="favorites">المفضلة</string><string name="recipes">الوصفات</string><string name="workouts">التمارين</string><string name="work">العمل</string><string name="memes">الميمز</string>
-    <string name="ad_label">إعلان</string><string name="error_generic">حدث خطأ. يرجى المحاولة مجددًا.</string><string name="offline">يبدو أنك غير متصل بالإنترنت</string><string name="permission_required">يلزم منح الإذن للمتابعة</string><string name="disclaimer_title">استخدم الوسائط بمسؤولية</string>
-    <string name="tool_placeholder_title">أداة الاستوديو</string><string name="tool_placeholder_body">نعمل على تجهيز هذه الأداة. ستتوفر تجربتها الكاملة في تحديث قادم من ريل كِت.</string><string name="paste_link_hint">ألصق الرابط هنا</string><string name="storage_available">تبقى ملفاتك منظمة على هذا الجهاز</string>
+    <string name="home">الرئيسية</string>
+    <string name="tools">الأدوات</string>
+    <string name="library">المكتبة</string>
+    <string name="vault">الخزنة</string>
+    <string name="settings">الإعدادات</string>
+    <string name="welcome_back">استوديو إبداعك</string>
+    <string name="studio_subtitle">اصنع المزيد من كل لحظة.</string>
+    <string name="quick_paste">ألصق رابط فيديو</string>
+    <string name="paste">لصق</string>
+    <string name="quick_actions">إجراءات سريعة</string>
+    <string name="see_all">عرض الكل</string>
+    <string name="recent_outputs">أحدث الملفات</string>
+    <string name="storage_cache">التخزين والذاكرة المؤقتة</string>
+    <string name="open_library">فتح المكتبة</string>
+    <string name="split_status">تقسيم الحالة</string>
+    <string name="compress_video">ضغط الفيديو</string>
+    <string name="save_link">حفظ رابط</string>
+    <string name="make_sticker">إنشاء ملصق</string>
+    <string name="status_saver">حافظ الحالات</string>
+    <string name="video_reels">الفيديو والريلز</string>
+    <string name="whatsapp_tools">أدوات واتساب</string>
+    <string name="link_audio">استوديو الروابط والصوت</string>
+    <string name="link_saver">حفظ الروابط</string>
+    <string name="status_splitter">تقسيم الحالة</string>
+    <string name="video_compressor">ضاغط الفيديو</string>
+    <string name="audio_extractor">استخراج الصوت</string>
+    <string name="vertical_blur">تمويه عمودي</string>
+    <string name="quick_edit">تحرير سريع</string>
+    <string name="frame_grabber">استخراج لقطة</string>
+    <string name="sticker_maker">صانع الملصقات</string>
+    <string name="voice_tools">أدوات الصوت</string>
+    <string name="link_saver_sub">حفظ الفيديوهات من الروابط العامة المدعومة</string>
+    <string name="status_splitter_sub">تقسيم المقاطع الطويلة إلى أجزاء مناسبة للحالة</string>
+    <string name="compressor_sub">تقليل حجم الملف مع الحفاظ على الجودة</string>
+    <string name="audio_extractor_sub">استخراج المسارات الصوتية من الفيديو</string>
+    <string name="vertical_blur_sub">ملاءمة المقاطع الأفقية للشاشات العمودية</string>
+    <string name="quick_edit_sub">كتم الصوت أو استبداله أو تغيير السرعة</string>
+    <string name="frame_grabber_sub">حفظ لقطة واضحة من فيديو</string>
+    <string name="status_saver_sub">تنظيم الحالات التي يمكنك الوصول إليها</string>
+    <string name="sticker_maker_sub">حوّل الفيديوهات القصيرة إلى ملصقات واتساب متحركة</string>
+    <string name="voice_tools_sub">تحويل الصوتيات ودمجها وإنشاء فيديو موجي</string>
+    <string name="search_library">ابحث في مكتبتك</string>
+    <string name="all_media">كل الوسائط</string>
+    <string name="empty_outputs">ستظهر إبداعاتك هنا</string>
+    <string name="empty_library">مكتبتك جاهزة لأول إبداع</string>
+    <string name="empty_vault">مساحتك الخاصة جاهزة. استورد فيديوهات أو صوراً لتشفيرها بأمان.</string>
+    <string name="language">اللغة</string>
+    <string name="system">لغة النظام</string>
+    <string name="english">English</string>
+    <string name="arabic">العربية</string>
+    <string name="appearance">المظهر</string>
+    <string name="dark">داكن</string>
+    <string name="light">فاتح</string>
+    <string name="clear_cache">مسح الملفات المؤقتة</string>
+    <string name="cache_cleared">تم مسح الملفات المؤقتة</string>
+    <string name="about">حول ريل كِت</string>
+    <string name="version">الإصدار %1$s</string>
+    <string name="privacy">الخصوصية والمعالجة</string>
+    <string name="privacy_detail">تعالج الأدوات المحلية الوسائط على هذا الجهاز. لا يدعم ريل كِت التنزيل من يوتيوب.</string>
+    <string name="ownership">حقوق النشر والملكية</string>
+    <string name="ownership_detail">أنشئ واحفظ وشارك الوسائط التي تملكها أو لديك إذن باستخدامها فقط. احترم حقوق المبدعين وشروط المنصات.</string>
+    <string name="disclaimer_accept">فهمت</string>
+    <string name="processing">جارٍ المعالجة…</string>
+    <string name="close">إغلاق</string>
+    <string name="cancel">إلغاء</string>
+    <string name="share">مشاركة</string>
+    <string name="save">حفظ</string>
+    <string name="favorites">المفضلة</string>
+    <string name="recipes">الوصفات</string>
+    <string name="workouts">التمارين</string>
+    <string name="work">العمل</string>
+    <string name="memes">الميمز</string>
+    <string name="error_generic">حدث خطأ. يرجى المحاولة مجددًا.</string>
+    <string name="paste_link_hint">ألصق الرابط هنا</string>
     <string name="cache_size_display">المستخدم %1$s</string>
-    <string name="bytes_count">%1$d بايت</string><string name="kilobytes_count">%1$.1f كيلوبايت</string><string name="megabytes_count">%1$.1f ميغابايت</string>
-    <string name="processing_channel">معالجة الوسائط</string><string name="choose_video">اختر فيديو</string><string name="choose_another_video">اختر فيديو آخر</string>
-    <string name="replace_audio">استبدال الصوت</string><string name="choose_audio">اختر ملفاً صوتياً</string><string name="audio_selected">تم اختيار الصوت</string><string name="speed_value">السرعة: %1$.2fx</string><string name="speed_option">%1$.2fx</string><string name="processing_part">معالجة المقطع %1$d من %2$d</string><string name="part_label">المقطع %1$d من %2$d · %3$d ث · %4$d كيلوبايت</string><string name="save_all">حفظ الكل</string><string name="share_all_in_order">مشاركة الكل بالترتيب</string>
-    <string name="trim_audio">قص المقطع الصوتي</string><string name="trim_range">%1$d ث · %2$d ث</string><string name="set_ringtone">تعيين كنغمة رنين</string><string name="ringtone_set">تم تعيين نغمة الرنين.</string><string name="ringtone_permission">اسمح لريل كِت بتعديل إعدادات النظام ثم حاول مجددًا.</string><string name="ringtone_oem_rejected">لم يقبل الجهاز نغمة الرنين. حُفظ الصوت في Ringtones/ReelKit.</string>
-    <string name="media_no_space">لا توجد مساحة كافية لمعالجة هذا الملف.</string><string name="media_no_tracks">لم يتم العثور على مسار صوت أو فيديو صالح.</string><string name="media_empty">الملف المحدد فارغ.</string><string name="media_unreadable">تعذّر فتح الملف. اختر ملفًا آخر.</string>
-    <string name="media_dimensions">%1$d × %2$d · %3$d ثانية</string><string name="segment_length">مدة المقطع</string><string name="seconds_30">٣٠ ثانية</string><string name="seconds_60">٦٠ ثانية</string><string name="segment_count">سيتم إنشاء %1$d مقاطع</string>
-    <string name="frame_step_back">−%1$d مللي ثانية</string><string name="frame_step_forward">+%1$d مللي ثانية</string><string name="fast_split">تقسيم سريع</string><string name="precise_split">تقسيم دقيق</string>
-    <string name="hd">٧٢٠ × ١٢٨٠ عالي الدقة</string><string name="full_hd">١٠٨٠ × ١٩٢٠ كامل الدقة</string><string name="before_after">الأصل %1$.1f م.ب · المضغوط %2$.1f م.ب · توفير %3$d٪</string><string name="original">الأصل</string><string name="compressed">المضغوط</string>
-    <string name="compression_target">حجم الضغط</string><string name="whatsapp_optimal">واتساب ≤١٥ م.ب</string><string name="space_saver">توفير المساحة</string><string name="custom_target">حجم مخصص</string><string name="compression_plan">الحجم المستهدف %1$d م.ب · %2$d كيلوبت/ث · ارتفاع %3$d بكسل</string>
-    <string name="silent_video">لا يحتوي هذا الفيديو على مسار صوت.</string><string name="m4a_aac">M4A ‏(AAC)</string><string name="mp3">MP3</string><string name="edit_mode">وضع التحرير</string><string name="mute_audio">كتم الصوت</string><string name="speed_control">السرعة</string><string name="speed_1x_note">خيارات سرعة التشغيل جاهزة للتصدير.</string><string name="mute_note">إزالة مسار الصوت الأصلي.</string>
-    <string name="vertical_output">إخراج عمودي · ٩:١٦</string><string name="vertical_style_default">يظهر المقطع الأصلي في منتصف إطار عمودي.</string><string name="vertical_style_blurred">فيديو ضبابي</string><string name="vertical_style_dark">خلفية داكنة</string><string name="vertical_style_gradient">تدرج مرجاني وبنفسجي</string><string name="saved_to_gallery">تم الحفظ في المعرض</string><string name="jpg">JPG</string><string name="png">PNG</string><string name="captured_frame">الإطار الملتقط</string><string name="play">تشغيل</string><string name="pause">إيقاف مؤقت</string><string name="create_output">إنشاء الملف</string><string name="output_ready">الملف جاهز</string><string name="processing_done">جارٍ إنهاء الملف</string>
-'    <string name="whatsapp">واتساب</string><string name="whatsapp_business">واتساب للأعمال</string><string name="custom_folder">مجلد مخصص</string><string name="images">صور</string><string name="videos">فيديوهات</string><string name="refresh">تحديث</string><string name="status_permission_title">مطلوب الوصول إلى مجلد</string><string name="status_permission_detail">اختر مجلد حالات واتساب أو مجلداً يحتوي على وسائط.</string><string name="grant_folder_access">منح الوصول</string><string name="status_empty">لا توجد حالات</string><string name="save_to_gallery">حفظ في المعرض</string><string name="open_in_tool">فتح في أداة ReelKit</string><string name="crop_fit">ملاءمة مع حواف</string><string name="sticker_caption">تعليق اختياري</string><string name="pack_name">اسم الحزمة</string><string name="create_pack">إنشاء حزمة</string><string name="sticker_pack">حزمة الملصقات</string><string name="sticker_pack_progress">%1$d / %2$d ملصقات</string><string name="add_starter_stickers">إضافة ملصقات للوصول إلى 3</string><string name="generate_sticker">إنشاء ملصق</string><string name="add_pack_whatsapp">إضافة إلى واتساب</string><string name="pack_added">تمت إضافة الحزمة</string><string name="convert">تحويل</string><string name="merge">دمج</string><string name="audiogram_video">فيديو موجي</string><string name="choose_multiple_audio">اختر ملفين صوتيين أو أكثر</string><string name="merge_voice_notes">دمج الملاحظات الصوتية</string><string name="audiogram_theme">نسق الفيديو الموجي</string><string name="create_audiogram">إنشاء فيديو موجي</string><string name="audiogram_ready">اختر ملفاً صوتياً لإنشاء الفيديو</string>\n'<string name="sticker_trim">المقطع: %1$d إلى %2$d ث</string>
-<string name="sticker_max_duration">يمكن أن تصل مدة الملصق إلى 5 ثوانٍ.</string>
-<string name="convert_mp3">تحويل إلى MP3</string>
-<string name="convert_m4a">تحويل إلى M4A</string>
-<string name="unlock_theme">شاهد إعلاناً قصيراً للفتح</string>
-<string name="whatsapp_missing">قم بتثبيت واتساب أو واتساب للأعمال لإضافة الحزمة.</string>
-<string name="whatsapp_open_failed">تعذر فتح حزمة الملصقات في واتساب.</string>
-    <string name="new_collection">+ مجموعة جديدة</string><string name="edit_collection">تعديل المجموعة</string><string name="collection_name">اسم المجموعة</string><string name="add_tag">إضافة وسم</string><string name="add">إضافة</string><string name="move_to_collection">نقل إلى مجموعة</string><string name="move_to_vault">نقل إلى الخزنة الخاصة</string><string name="delete_media_confirm">هل تريد حذف هذا العنصر نهائيًا؟</string><string name="delete_collection">حذف المجموعة</string>
-    <string name="youtube_policy_message">لا يمكن تنزيل روابط YouTube باستخدام ReelKit.</string><string name="invalid_link">أدخل رابطًا عامًا صالحًا يبدأ بـ HTTP أو HTTPS.</string><string name="clear">مسح</string><string name="check_fetch">تحقق وتنزيل</string><string name="downloading">جارٍ تنزيل الوسائط العامة…</string><string name="download_failed">فشل التنزيل. تحقق من الرابط وحاول مجددًا.</string><string name="save_to_collection">حفظ في مجموعة المكتبة</string><string name="lock_in_vault">حفظ في الخزنة</string><string name="saved_to_vault">تم الحفظ بأمان في الخزنة.</string><string name="quick_handoff">فتح باستخدام أداة</string><string name="choose_reelkit_tool">اختر أداة ReelKit</string>
-    <string name="vault_pin_setup">أنشئ رمزًا من 6 أرقام</string><string name="vault_pin_enter">أدخل الرمز المكوّن من 6 أرقام</string><string name="vault_cooldown">حاول مجددًا بعد %1$d ثانية</string><string name="vault_pin_six">يجب أن يتكون الرمز من 6 أرقام.</string><string name="vault_pin_confirm">أعد إدخال الرمز للتأكيد.</string><string name="vault_pin_mismatch">الرمزان غير متطابقين. ابدأ مجددًا.</string><string name="vault_pin_wrong">الرمز غير صحيح.</string><string name="unlock">فتح القفل</string><string name="vault_biometric">فتح القفل بالبصمة</string><string name="vault_import_video">استيراد فيديو</string><string name="vault_import_image">استيراد صورة</string><string name="vault_preview">معاينة آمنة</string><string name="vault_restore">استعادة إلى المعرض</string><string name="lock_vault">قفل الخزنة</string><string name="webview_fallback_message">يتطلب هذا الموقع فتح صفحته العامة أولًا لالتقاط الوسائط.</string><string name="color_coral">مرجاني</string><string name="color_violet">بنفسجي</string><string name="color_cyan">سماوي</string><string name="color_emerald">زمردي</string><string name="color_amber">كهرماني</string>
-<string name="media_not_found">لم يتم العثور على وسائط قابلة للتنزيل في هذه الصفحة العامة.</string><string name="retry">إعادة المحاولة</string><string name="remove_original_confirm">أصبحت النسخة المشفرة جاهزة. هل تريد حذف النسخة الأصلية غير المشفرة من المعرض؟</string><string name="remove_original">حذف النسخة الأصلية</string><string name="keep_original">الاحتفاظ بالنسخة الأصلية</string><string name="delete">حذف</string><string name="rename">إعادة تسمية</string><string name="filter_all">الكل</string><string name="filter_tags">الوسوم</string><string name="type_video">فيديو</string><string name="type_audio">صوت</string><string name="type_image">صورة</string><string name="type_sticker">ملصق</string><string name="webview_open_page">فتح الصفحة العامة</string><string name="private_media">وسائط خاصة</string><string name="read_media_failed">تعذرت قراءة الوسائط.</string></resources>
-
+    <string name="bytes_count">%1$d بايت</string>
+    <string name="kilobytes_count">%1$.1f كيلوبايت</string>
+    <string name="megabytes_count">%1$.1f ميغابايت</string>
+    <string name="processing_channel">معالجة الوسائط</string>
+    <string name="choose_video">اختر فيديو</string>
+    <string name="choose_another_video">اختر فيديو آخر</string>
+    <string name="pick_audio_or_video">اختر ملفاً صوتياً</string>
+    <string name="replace_audio">استبدال الصوت</string>
+    <string name="choose_audio">اختر ملفاً صوتياً</string>
+    <string name="audio_selected">تم اختيار الصوت</string>
+    <string name="speed_value">السرعة: %1$.2fx</string>
+    <string name="speed_option">%1$.2fx</string>
+    <string name="processing_part">معالجة المقطع %1$d من %2$d</string>
+    <string name="part_label">المقطع %1$d من %2$d · %3$d ث · %4$d كيلوبايت</string>
+    <string name="save_all">حفظ الكل</string>
+    <string name="share_all_in_order">مشاركة الكل بالترتيب</string>
+    <string name="trim_audio">قص المقطع الصوتي</string>
+    <string name="trim_range">%1$d ث – %2$d ث</string>
+    <string name="set_ringtone">تعيين كنغمة رنين</string>
+    <string name="ringtone_set">تم تعيين نغمة الرنين.</string>
+    <string name="ringtone_permission">اسمح لريل كِت بتعديل إعدادات النظام ثم حاول مجددًا.</string>
+    <string name="ringtone_oem_rejected">لم يقبل الجهاز نغمة الرنين. حُفظ الصوت في Ringtones/ReelKit.</string>
+    <string name="media_no_space">لا توجد مساحة كافية لمعالجة هذا الملف.</string>
+    <string name="media_no_tracks">لم يتم العثور على مسار صوت أو فيديو صالح.</string>
+    <string name="media_empty">الملف المحدد فارغ.</string>
+    <string name="media_unreadable">تعذّر فتح الملف. اختر ملفًا آخر.</string>
+    <string name="media_dimensions">%1$d × %2$d · %3$d ثانية</string>
+    <string name="segment_length">مدة المقطع</string>
+    <string name="seconds_30">٣٠ ثانية</string>
+    <string name="seconds_60">٦٠ ثانية</string>
+    <string name="segment_count">سيتم إنشاء %1$d مقاطع</string>
+    <string name="frame_step_back">−%1$d مللي ثانية</string>
+    <string name="frame_step_forward">+%1$d مللي ثانية</string>
+    <string name="fast_split">تقسيم سريع</string>
+    <string name="precise_split">تقسيم دقيق</string>
+    <string name="hd">٧٢٠ × ١٢٨٠ عالي الدقة</string>
+    <string name="full_hd">١٠٨٠ × ١٩٢٠ كامل الدقة</string>
+    <string name="before_after">الأصل %1$.1f م.ب · المضغوط %2$.1f م.ب · توفير %3$d٪</string>
+    <string name="original">الأصل</string>
+    <string name="compressed">المضغوط</string>
+    <string name="compression_target">حجم الضغط</string>
+    <string name="whatsapp_optimal">واتساب ≤١٥ م.ب</string>
+    <string name="space_saver">توفير المساحة</string>
+    <string name="custom_target">حجم مخصص</string>
+    <string name="compression_plan">الحجم المستهدف %1$d م.ب · %2$d كيلوبت/ث · الضلع الأقصر %3$d بكسل</string>
+    <string name="silent_video">لا يحتوي هذا الفيديو على مسار صوت.</string>
+    <string name="m4a_aac">M4A ‏(AAC)</string>
+    <string name="mp3">MP3</string>
+    <string name="edit_mode">وضع التحرير</string>
+    <string name="mute_audio">كتم الصوت</string>
+    <string name="speed_control">السرعة</string>
+    <string name="mute_note">إزالة مسار الصوت الأصلي.</string>
+    <string name="vertical_output">إخراج عمودي · ٩:١٦</string>
+    <string name="vertical_style_blurred">فيديو ضبابي</string>
+    <string name="vertical_style_dark">خلفية داكنة</string>
+    <string name="vertical_style_gradient">تدرج مرجاني وبنفسجي</string>
+    <string name="saved_to_gallery">تم الحفظ في المعرض</string>
+    <string name="saved_to_collection">تم الحفظ في مجموعة المكتبة</string>
+    <string name="restored_to_gallery">تمت الاستعادة إلى المعرض</string>
+    <string name="renamed_ok">تمت إعادة التسمية</string>
+    <string name="jpg">JPG</string>
+    <string name="png">PNG</string>
+    <string name="captured_frame">الإطار الملتقط</string>
+    <string name="play">تشغيل</string>
+    <string name="pause">إيقاف مؤقت</string>
+    <string name="create_output">إنشاء الملف</string>
+    <string name="output_ready">الملف جاهز</string>
+    <string name="processing_done">جارٍ إنهاء الملف</string>
+    <string name="whatsapp">واتساب</string>
+    <string name="whatsapp_business">واتساب للأعمال</string>
+    <string name="custom_folder">مجلد مخصص</string>
+    <string name="images">صور</string>
+    <string name="videos">فيديوهات</string>
+    <string name="refresh">تحديث</string>
+    <string name="status_permission_title">مطلوب الوصول إلى مجلد</string>
+    <string name="status_permission_detail">اختر مجلد حالات واتساب أو مجلداً يحتوي على وسائط.</string>
+    <string name="grant_folder_access">منح الوصول</string>
+    <string name="status_empty">لا توجد حالات</string>
+    <string name="no_items_in_tab">لا توجد عناصر في هذا القسم بعد</string>
+    <string name="save_to_gallery">حفظ في المعرض</string>
+    <string name="open_in_tool">فتح في أداة ReelKit</string>
+    <string name="crop_fit">ملاءمة مع حواف</string>
+    <string name="sticker_caption">تعليق اختياري</string>
+    <string name="pack_name">اسم الحزمة</string>
+    <string name="create_pack">إنشاء حزمة</string>
+    <string name="sticker_pack">حزمة الملصقات</string>
+    <string name="sticker_pack_progress">%1$d / %2$d ملصقات</string>
+    <string name="add_starter_stickers">إضافة ملصقات للوصول إلى 3</string>
+    <string name="sticker_min_three_hint">يتطلب واتساب 3 ملصقات على الأقل في الحزمة قبل إضافتها.</string>
+    <string name="generate_sticker">إنشاء ملصق</string>
+    <string name="add_pack_whatsapp">إضافة إلى واتساب</string>
+    <string name="pack_sent_whatsapp">تم إرسال الحزمة إلى واتساب.</string>
+    <string name="pack_cancelled_whatsapp">تم إلغاء الإضافة في واتساب.</string>
+    <string name="convert">تحويل</string>
+    <string name="merge">دمج</string>
+    <string name="audiogram_video">فيديو موجي</string>
+    <string name="audiogram_format">نسبة الأبعاد</string>
+    <string name="format_vertical_9_16">٩:١٦ عمودي</string>
+    <string name="format_square_1_1">١:١ مربع</string>
+    <string name="audiogram_title_hint">عنوان على الفيديو (اختياري)</string>
+    <string name="choose_multiple_audio">اختر ملفين صوتيين أو أكثر</string>
+    <string name="merge_voice_notes">دمج الملاحظات الصوتية</string>
+    <string name="audiogram_theme">نسق الفيديو الموجي</string>
+    <string name="create_audiogram">إنشاء فيديو موجي</string>
+    <string name="sticker_trim">المقطع: %1$d إلى %2$d ث</string>
+    <string name="convert_mp3">تحويل إلى MP3</string>
+    <string name="convert_m4a">تحويل إلى M4A</string>
+    <string name="unlock_theme">شاهد إعلاناً قصيراً للفتح</string>
+    <string name="reward_watch_full">شاهد الإعلان بالكامل لفتح هذا النسق المميز.</string>
+    <string name="reward_unavailable">الإعلان غير متاح الآن. تحقق من الاتصال وحاول مجدداً.</string>
+    <string name="whatsapp_missing">قم بتثبيت واتساب أو واتساب للأعمال لإضافة الحزمة.</string>
+    <string name="whatsapp_open_failed">تعذر فتح حزمة الملصقات في واتساب.</string>
+    <string name="new_collection">+ مجموعة جديدة</string>
+    <string name="edit_collection">تعديل المجموعة</string>
+    <string name="collection_name">اسم المجموعة</string>
+    <string name="add_tag">إضافة وسم</string>
+    <string name="add">إضافة</string>
+    <string name="move_to_collection">نقل إلى مجموعة</string>
+    <string name="move_to_vault">نقل إلى الخزنة الخاصة</string>
+    <string name="delete_media_confirm">هل تريد حذف هذا العنصر نهائيًا؟</string>
+    <string name="delete_collection">حذف المجموعة</string>
+    <string name="youtube_policy_message">لا يمكن تنزيل روابط YouTube باستخدام ReelKit.</string>
+    <string name="invalid_link">أدخل رابطًا عامًا صالحًا يبدأ بـ HTTP أو HTTPS.</string>
+    <string name="clear">مسح</string>
+    <string name="check_fetch">تحقق وتنزيل</string>
+    <string name="downloading">جارٍ تنزيل الوسائط العامة…</string>
+    <string name="download_failed">فشل التنزيل. تحقق من الرابط وحاول مجددًا.</string>
+    <string name="save_to_collection">حفظ في مجموعة المكتبة</string>
+    <string name="lock_in_vault">حفظ في الخزنة</string>
+    <string name="saved_to_vault">تم الحفظ بأمان في الخزنة.</string>
+    <string name="quick_handoff">فتح باستخدام أداة</string>
+    <string name="choose_reelkit_tool">اختر أداة ReelKit</string>
+    <string name="vault_pin_setup">أنشئ رمزًا من 6 أرقام</string>
+    <string name="vault_pin_enter">أدخل الرمز المكوّن من 6 أرقام</string>
+    <string name="vault_cooldown">حاول مجددًا بعد %1$d ثانية</string>
+    <string name="vault_pin_six">يجب أن يتكون الرمز من 6 أرقام.</string>
+    <string name="vault_pin_confirm">أعد إدخال الرمز للتأكيد.</string>
+    <string name="vault_pin_mismatch">الرمزان غير متطابقين. ابدأ مجددًا.</string>
+    <string name="vault_pin_wrong">الرمز غير صحيح.</string>
+    <string name="unlock">فتح القفل</string>
+    <string name="vault_biometric">فتح القفل بالبصمة</string>
+    <string name="vault_import_video">استيراد فيديو</string>
+    <string name="vault_import_image">استيراد صورة</string>
+    <string name="vault_preview">معاينة آمنة</string>
+    <string name="vault_restore">استعادة إلى المعرض</string>
+    <string name="lock_vault">قفل الخزنة</string>
+    <string name="webview_fallback_message">يتطلب هذا الموقع فتح صفحته العامة أولًا لالتقاط الوسائط.</string>
+    <string name="color_coral">مرجاني</string>
+    <string name="color_violet">بنفسجي</string>
+    <string name="color_cyan">سماوي</string>
+    <string name="color_emerald">زمردي</string>
+    <string name="color_amber">كهرماني</string>
+    <string name="media_not_found">لم يتم العثور على وسائط قابلة للتنزيل في هذه الصفحة العامة.</string>
+    <string name="retry">إعادة المحاولة</string>
+    <string name="remove_original_confirm">أصبحت النسخة المشفرة جاهزة. هل تريد حذف النسخة الأصلية غير المشفرة من المعرض؟</string>
+    <string name="remove_original">حذف النسخة الأصلية</string>
+    <string name="keep_original">الاحتفاظ بالنسخة الأصلية</string>
+    <string name="delete">حذف</string>
+    <string name="rename">إعادة تسمية</string>
+    <string name="filter_all">الكل</string>
+    <string name="filter_tags">الوسوم</string>
+    <string name="type_video">فيديو</string>
+    <string name="type_audio">صوت</string>
+    <string name="type_image">صورة</string>
+    <string name="type_sticker">ملصق</string>
+    <string name="webview_open_page">فتح الصفحة العامة</string>
+    <string name="read_media_failed">تعذرت قراءة الوسائط.</string>
+    <string name="source_tool_status_splitter">تقسيم الحالة</string>
+    <string name="source_tool_compressor">ضاغط الفيديو</string>
+    <string name="source_tool_audio">استخراج الصوت</string>
+    <string name="source_tool_vertical">تمويه عمودي</string>
+    <string name="source_tool_quick_edit">تحرير سريع</string>
+    <string name="source_tool_frame">استخراج لقطة</string>
+    <string name="source_tool_status_saver">حافظ الحالات</string>
+    <string name="source_tool_sticker">صانع الملصقات</string>
+    <string name="source_tool_voice">أدوات الصوت</string>
+    <string name="source_tool_link">حفظ الروابط</string>
+    <string name="source_tool_vault">الخزنة الخاصة</string>
+    <string name="part_chip">الجزء %1$d</string>
+</resources>

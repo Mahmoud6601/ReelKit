@@ -1,2 +1,8 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<full-backup-content><exclude domain="file" path="vault" /></full-backup-content>
+<full-backup-content>
+    <exclude domain="file" path="vault" />
+    <exclude domain="file" path="datastore" />
+    <exclude domain="database" path="reelkit.db" />
+    <exclude domain="database" path="reelkit.db-wal" />
+    <exclude domain="database" path="reelkit.db-shm" />
+</full-backup-content>

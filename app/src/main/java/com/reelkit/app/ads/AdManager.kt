@@ -4,14 +4,30 @@ import android.app.Activity
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Log
 import android.view.ViewGroup
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.android.gms.ads.AdError
+import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
@@ -32,61 +48,231 @@ import kotlin.coroutines.resume
 
 @Composable
 fun AdBannerSlot(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().heightIn(min = 56.dp)) {
-        AndroidView(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-            factory = { viewContext ->
-                AdView(viewContext).apply {
-                    setAdSize(AdSize.BANNER)
-                    adUnitId = AdConfig.BANNER
-                    layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    loadAd(AdRequest.Builder().build())
-                }
-            },
-            onRelease = { it.destroy() },
-        )
+    val context = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val density = LocalDensity.current.density.coerceAtLeast(1f)
+    val widthDp = (LocalWindowInfo.current.containerSize.width / density).toInt().coerceAtLeast(320)
+    val online = remember(context) { AdManager.isOnline(context) }
+    val adaptiveSize = remember(context, widthDp) {
+        AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, widthDp)
+    }
+    var adFailed by remember { mutableStateOf(false) }
+    var adViewRef by remember { mutableStateOf<AdView?>(null) }
+
+    DisposableEffect(owner, adViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> adViewRef?.resume()
+                Lifecycle.Event.ON_PAUSE -> adViewRef?.pause()
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+
+    if (online && !adFailed) {
+        Box(
+            modifier.fillMaxWidth().heightIn(min = adaptiveSize.height.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            AndroidView(
+                modifier = Modifier.wrapContentWidth(),
+                factory = { viewContext ->
+                    AdView(viewContext).apply {
+                        setAdSize(adaptiveSize)
+                        adUnitId = AdConfig.BANNER
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                        )
+                        adListener = object : AdListener() {
+                            override fun onAdLoaded() {
+                                adFailed = false
+                                Log.d("ReelKitAds", "Banner loaded (${adaptiveSize.width}x${adaptiveSize.height})")
+                            }
+
+                            override fun onAdFailedToLoad(error: LoadAdError) {
+                                adFailed = true
+                                Log.w("ReelKitAds", "Banner failed: ${error.message}")
+                            }
+                        }
+                        adViewRef = this
+                        loadAd(AdRequest.Builder().build())
+                    }
+                },
+                onRelease = { view ->
+                    if (adViewRef === view) adViewRef = null
+                    view.destroy()
+                },
+            )
+        }
     }
 }
 
 object AdManager {
-    private fun isOnline(context: Context): Boolean {
+    private const val TAG = "ReelKitAds"
+    @Volatile private var preloadedInterstitial: InterstitialAd? = null
+    @Volatile private var loadingInterstitial = false
+    @Volatile private var preloadedRewarded: RewardedAd? = null
+    @Volatile private var loadingRewarded = false
+
+    fun shouldShowInterstitial(
+        nowMs: Long,
+        lastShownMs: Long,
+        cooldownMs: Long = AdConfig.INTERSTITIAL_COOLDOWN_MS,
+        hasLoadedAd: Boolean,
+        isOnline: Boolean,
+    ): Boolean = isOnline && hasLoadedAd && (lastShownMs <= 0L || nowMs - lastShownMs >= cooldownMs)
+
+    fun isOnline(context: Context): Boolean {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
         val network = manager.activeNetwork ?: return false
         val capabilities = manager.getNetworkCapabilities(network) ?: return false
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    suspend fun maybeShowInterstitial(activity: Activity): Boolean = withContext(Dispatchers.Main) {
-        val app = activity.application as? ReelKitApplication ?: return@withContext false
-        if (!isOnline(activity)) return@withContext false
-        val now = System.currentTimeMillis()
-        val lastShown = app.container.preferences.preferences.first().lastInterstitialTimestampMs
-        if (now - lastShown < AdConfig.INTERSTITIAL_COOLDOWN_MS) return@withContext false
-        suspendCancellableCoroutine<Boolean> { continuation ->
-            InterstitialAd.load(activity, AdConfig.INTERSTITIAL, AdRequest.Builder().build(), object : InterstitialAdLoadCallback() {
-                override fun onAdLoaded(ad: InterstitialAd) {
-                    ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                        override fun onAdDismissedFullScreenContent() { if (continuation.isActive) continuation.resume(true) }
-                        override fun onAdFailedToShowFullScreenContent(error: com.google.android.gms.ads.AdError) { if (continuation.isActive) continuation.resume(false) }
+    fun preloadInterstitial(context: Context) {
+        val appContext = context.applicationContext
+        if (preloadedInterstitial != null || loadingInterstitial || !isOnline(appContext)) return
+        loadingInterstitial = true
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            InterstitialAd.load(
+                appContext,
+                AdConfig.INTERSTITIAL,
+                AdRequest.Builder().build(),
+                object : InterstitialAdLoadCallback() {
+                    override fun onAdLoaded(ad: InterstitialAd) {
+                        loadingInterstitial = false
+                        preloadedInterstitial = ad
+                        Log.d(TAG, "Interstitial preloaded")
                     }
-                    CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(now) }
-                    ad.show(activity)
-                }
-                override fun onAdFailedToLoad(error: LoadAdError) { if (continuation.isActive) continuation.resume(false) }
-            })
+
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        loadingInterstitial = false
+                        preloadedInterstitial = null
+                        Log.w(TAG, "Interstitial preload failed: ${error.message}")
+                    }
+                },
+            )
         }
     }
 
-    fun showRewardedAd(activity: Activity, onReward: () -> Unit, onFallback: () -> Unit) {
-        if (!isOnline(activity)) { onFallback(); return }
-        RewardedAd.load(activity, AdConfig.REWARDED, AdRequest.Builder().build(), object : RewardedAdLoadCallback() {
-            override fun onAdLoaded(ad: RewardedAd) {
-                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                    override fun onAdFailedToShowFullScreenContent(error: com.google.android.gms.ads.AdError) = onFallback()
+    fun preloadRewarded(context: Context) {
+        val appContext = context.applicationContext
+        if (preloadedRewarded != null || loadingRewarded || !isOnline(appContext)) return
+        loadingRewarded = true
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            RewardedAd.load(
+                appContext,
+                AdConfig.REWARDED,
+                AdRequest.Builder().build(),
+                object : RewardedAdLoadCallback() {
+                    override fun onAdLoaded(ad: RewardedAd) {
+                        loadingRewarded = false
+                        preloadedRewarded = ad
+                        Log.d(TAG, "Rewarded ad preloaded")
+                    }
+
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        loadingRewarded = false
+                        preloadedRewarded = null
+                        Log.w(TAG, "Rewarded preload failed: ${error.message}")
+                    }
+                },
+            )
+        }
+    }
+
+    suspend fun maybeShowInterstitial(activity: Activity): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (activity.isFinishing || activity.isDestroyed) return@withContext false
+        val app = activity.application as? ReelKitApplication ?: return@withContext false
+        val online = isOnline(activity)
+        val now = System.currentTimeMillis()
+        val lastShown = app.container.preferences.preferences.first().lastInterstitialTimestampMs
+        val ad = preloadedInterstitial
+        if (!shouldShowInterstitial(now, lastShown, AdConfig.INTERSTITIAL_COOLDOWN_MS, ad != null, online)) {
+            if (ad == null) preloadInterstitial(activity)
+            return@withContext false
+        }
+        preloadedInterstitial = null
+        suspendCancellableCoroutine { continuation ->
+            ad!!.fullScreenContentCallback = object : FullScreenContentCallback() {
+                override fun onAdDismissedFullScreenContent() {
+                    preloadInterstitial(activity)
+                    if (continuation.isActive) continuation.resume(true)
                 }
-                ad.show(activity) { onReward() }
+
+                override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                    preloadInterstitial(activity)
+                    if (continuation.isActive) continuation.resume(false)
+                }
             }
-            override fun onAdFailedToLoad(error: LoadAdError) = onFallback()
-        })
+            CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(now) }
+            ad.show(activity)
+        }
+    }
+
+    fun showRewardedAd(
+        activity: Activity,
+        onReward: () -> Unit,
+        onDismissedWithoutReward: () -> Unit,
+        onUnavailable: () -> Unit,
+    ) {
+        if (activity.isFinishing || activity.isDestroyed || !isOnline(activity)) {
+            onUnavailable()
+            return
+        }
+        val cached = preloadedRewarded
+        if (cached != null) {
+            preloadedRewarded = null
+            presentRewarded(activity, cached, onReward, onDismissedWithoutReward, onUnavailable)
+            return
+        }
+        RewardedAd.load(
+            activity,
+            AdConfig.REWARDED,
+            AdRequest.Builder().build(),
+            object : RewardedAdLoadCallback() {
+                override fun onAdLoaded(ad: RewardedAd) {
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        preloadedRewarded = ad
+                        return
+                    }
+                    presentRewarded(activity, ad, onReward, onDismissedWithoutReward, onUnavailable)
+                }
+
+                override fun onAdFailedToLoad(error: LoadAdError) {
+                    Log.w(TAG, "Rewarded load failed: ${error.message}")
+                    onUnavailable()
+                }
+            },
+        )
+    }
+
+    private fun presentRewarded(
+        activity: Activity,
+        ad: RewardedAd,
+        onReward: () -> Unit,
+        onDismissedWithoutReward: () -> Unit,
+        onUnavailable: () -> Unit,
+    ) {
+        var rewardEarned = false
+        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+            override fun onAdDismissedFullScreenContent() {
+                preloadRewarded(activity)
+                if (!rewardEarned) onDismissedWithoutReward()
+            }
+
+            override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                preloadRewarded(activity)
+                onUnavailable()
+            }
+        }
+        ad.show(activity) {
+            rewardEarned = true
+            onReward()
+        }
     }
 }

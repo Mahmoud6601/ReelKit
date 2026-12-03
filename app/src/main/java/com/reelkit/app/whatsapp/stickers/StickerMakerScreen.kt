@@ -5,22 +5,59 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.reelkit.app.R
 import com.reelkit.app.ads.AdBannerSlot
+import com.reelkit.app.ads.AdManager
 import com.reelkit.app.data.db.ReelKitDatabase
 import com.reelkit.app.data.db.StickerPackEntity
+import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
+import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.ui.components.ReelKitTopBar
+import com.reelkit.app.ui.components.VideoPlayerCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -32,12 +69,14 @@ import java.io.File
 fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
     val repository = remember { StickerPackRepository(context, db) }
     val packs by repository.packs.collectAsState(initial = emptyList())
     var pack by remember { mutableStateOf<StickerPackEntity?>(null) }
     var video by remember { mutableStateOf(initialUri) }
     var caption by remember { mutableStateOf("") }
     var fit by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<AnimatedWebPEncoder.Result?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
@@ -46,75 +85,169 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
     var endMs by remember { mutableLongStateOf(3_000L) }
     val itemsFlow = remember(pack?.identifier) { pack?.let { repository.items(it.identifier) } ?: flowOf(emptyList()) }
     val items by itemsFlow.collectAsState(initial = emptyList())
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { video = it; result = null }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { video = it; result = null } }
+    val whatsappLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { activityResult ->
+        val resText = if (activityResult.resultCode == Activity.RESULT_OK) R.string.pack_sent_whatsapp else R.string.pack_cancelled_whatsapp
+        scope.launch { snackbarHostState.showSnackbar(context.getString(resText)) }
+    }
+
     LaunchedEffect(video) {
         video?.let { uri ->
             durationMs = withContext(Dispatchers.IO) {
                 val retriever = MediaMetadataRetriever()
-                try { retriever.setDataSource(context, uri); (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5_000L).coerceAtLeast(1_000L) }
-                finally { retriever.release() }
+                try {
+                    retriever.setDataSource(context, uri)
+                    (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5_000L).coerceAtLeast(1_000L)
+                } finally {
+                    retriever.release()
+                }
             }
             startMs = 0L
             endMs = minOf(3_000L, durationMs)
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ReelKitTopBar(stringResource(R.string.sticker_maker), onBack)
-        OutlinedButton(onClick = { picker.launch("video/*") }, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(if (video == null) R.string.choose_video else R.string.choose_another_video))
-        }
-        video?.let { com.reelkit.app.ui.components.VideoPlayerCard(it) }
-        Text(stringResource(R.string.sticker_trim, startMs / 1000, endMs / 1000))
-        Slider(value = startMs.toFloat(), onValueChange = { startMs = it.toLong().coerceAtMost((durationMs - 1_000L).coerceAtLeast(0)); if (endMs - startMs < 1_000L) endMs = startMs + 1_000L }, valueRange = 0f..(durationMs - 1_000L).coerceAtLeast(0L).toFloat())
-        Slider(value = endMs.toFloat(), onValueChange = { endMs = it.toLong().coerceIn(startMs + 1_000L, minOf(durationMs, startMs + 5_000L)) }, valueRange = (startMs + 1_000L).toFloat()..minOf(durationMs, startMs + 5_000L).coerceAtLeast(startMs + 1_000L).toFloat())
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(stringResource(R.string.crop_fit), modifier = Modifier.weight(1f))
-            Switch(checked = fit, onCheckedChange = { fit = it })
-        }
-        OutlinedTextField(value = caption, onValueChange = { caption = it }, label = { Text(stringResource(R.string.sticker_caption)) }, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.pack_name)) }, modifier = Modifier.weight(1f))
-            Button(onClick = { scope.launch { runCatching { repository.create(name.ifBlank { "ReelKit Stickers" }, "ReelKit") }.onSuccess { pack = it; name = "" }.onFailure { message = it.message } } }) { Text(stringResource(R.string.create_pack)) }
-        }
-        if (packs.isNotEmpty()) {
-            var expanded by remember { mutableStateOf(false) }
-            LaunchedEffect(packs, pack) { if (pack == null) pack = packs.firstOrNull() }
-            ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
-                OutlinedTextField(value = pack?.name.orEmpty(), onValueChange = {}, readOnly = true, label = { Text(stringResource(R.string.sticker_pack)) }, modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth())
-                ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    packs.forEach { candidate -> DropdownMenuItem(text = { Text(candidate.name) }, onClick = { pack = candidate; expanded = false }) }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ReelKitTopBar(stringResource(R.string.sticker_maker), onBack)
+                OutlinedButton(onClick = { picker.launch("video/*") }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(if (video == null) R.string.choose_video else R.string.choose_another_video))
                 }
-            }
-        }
-        pack?.let { selected ->
-            Text(stringResource(R.string.sticker_pack_progress, items.size, 3))
-            if (items.size < 3) OutlinedButton(onClick = { scope.launch { runCatching { repository.padToThree(selected.identifier) }.onFailure { message = it.message } } }) { Text(stringResource(R.string.add_starter_stickers)) }
-            Button(enabled = video != null && items.size < 30, onClick = {
-                scope.launch {
-                    runCatching {
-                        val output = File(context.cacheDir, "sticker_${System.currentTimeMillis()}.webp")
-                        val tray = File(context.cacheDir, "tray_${System.currentTimeMillis()}.png")
-                        val made = withContext(Dispatchers.IO) {
-                            val validation = MediaValidator.inspect(context, video!!)
-                            require(validation is MediaValidationResult.Valid && validation.info.hasVideo) { context.getString(R.string.media_unreadable) }
-                            AnimatedWebPEncoder.encode(context, video!!, output, tray, startMs, endMs, fit, caption)
+                video?.let { VideoPlayerCard(it) }
+                Text(stringResource(R.string.sticker_trim, startMs / 1000, endMs / 1000))
+                Slider(
+                    value = startMs.toFloat(),
+                    onValueChange = {
+                        startMs = it.toLong().coerceAtMost((durationMs - 1_000L).coerceAtLeast(0))
+                        if (endMs - startMs < 1_000L) endMs = (startMs + 1_000L).coerceAtMost(durationMs)
+                    },
+                    valueRange = 0f..(durationMs - 1_000L).coerceAtLeast(0L).toFloat(),
+                )
+                Slider(
+                    value = endMs.toFloat(),
+                    onValueChange = { endMs = it.toLong().coerceIn((startMs + 1_000L).coerceAtMost(durationMs), minOf(durationMs, startMs + 5_000L)) },
+                    valueRange = (startMs + 1_000L).coerceAtMost(durationMs).toFloat()..minOf(durationMs, startMs + 5_000L).coerceAtLeast(1_000L).toFloat(),
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.crop_fit), modifier = Modifier.weight(1f))
+                    Switch(checked = fit, onCheckedChange = { fit = it })
+                }
+                OutlinedTextField(value = caption, onValueChange = { caption = it }, label = { Text(stringResource(R.string.sticker_caption)) }, modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(stringResource(R.string.pack_name)) }, modifier = Modifier.weight(1f))
+                    Button(onClick = {
+                        scope.launch {
+                            runCatching { repository.create(name.ifBlank { "ReelKit Stickers" }, "ReelKit") }
+                                .onSuccess { pack = it; name = "" }
+                                .onFailure { message = it.message }
                         }
-                        repository.add(selected.identifier, made.sticker, trayImage = made.tray)
-                        result = made
-                    }.onFailure { message = it.message }
+                    }) { Text(stringResource(R.string.create_pack)) }
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.generate_sticker)) }
-            Button(onClick = { message = repository.addToWhatsApp(context as Activity, selected) ?: context.getString(R.string.pack_added) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_pack_whatsapp)) }
-        }
-        result?.let { made ->
-            Text("512 x 512 - ${made.sticker.length() / 1024} KB - ${made.fps} FPS")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { com.reelkit.app.media.MediaStoreSaver.shareFile(context, com.reelkit.app.media.MediaStoreSaver.shareUriForFile(context, made.sticker), "image/webp") }) { Text(stringResource(R.string.share)) }
-                TextButton(onClick = { scope.launch { runCatching { com.reelkit.app.media.MediaStoreSaver.save(context, made.sticker, com.reelkit.app.media.SavedMediaKind.IMAGE, "sticker_maker") }.onFailure { message = it.message } } }) { Text(stringResource(R.string.save)) }
+                if (packs.isNotEmpty()) {
+                    var expanded by remember { mutableStateOf(false) }
+                    LaunchedEffect(packs, pack) { if (pack == null) pack = packs.firstOrNull() }
+                    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
+                        OutlinedTextField(
+                            value = pack?.name.orEmpty(),
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text(stringResource(R.string.sticker_pack)) },
+                            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
+                        )
+                        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            packs.forEach { candidate ->
+                                DropdownMenuItem(text = { Text(candidate.name) }, onClick = { pack = candidate; expanded = false })
+                            }
+                        }
+                    }
+                }
+                pack?.let { selected ->
+                    Text(stringResource(R.string.sticker_pack_progress, items.size, 3))
+                    if (items.size < 3) {
+                        Text(stringResource(R.string.sticker_min_three_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = {
+                                scope.launch {
+                                    busy = true
+                                    runCatching { withContext(Dispatchers.IO) { repository.padToThree(selected.identifier) } }
+                                        .onFailure { message = it.message }
+                                    busy = false
+                                }
+                            },
+                        ) { Text(stringResource(R.string.add_starter_stickers)) }
+                    }
+                    Button(
+                        enabled = !busy && video != null && items.size < 30,
+                        onClick = {
+                            scope.launch {
+                                busy = true
+                                message = null
+                                runCatching {
+                                    val output = File(context.cacheDir, "sticker_${System.currentTimeMillis()}.webp")
+                                    val tray = File(context.cacheDir, "tray_${System.currentTimeMillis()}.png")
+                                    val made = withContext(Dispatchers.IO) {
+                                        val validation = MediaValidator.inspect(context, video!!)
+                                        require(validation is MediaValidationResult.Valid && validation.info.hasVideo) { context.getString(R.string.media_unreadable) }
+                                        AnimatedWebPEncoder.encode(context, video!!, output, tray, startMs, endMs, fit, caption)
+                                    }
+                                    repository.add(selected.identifier, made.sticker, trayImage = made.tray)
+                                    tray.delete()
+                                    result = made
+                                }.onFailure { message = it.message }
+                                busy = false
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(if (busy) R.string.processing else R.string.generate_sticker)) }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Button(
+                        enabled = !busy && items.size >= 3,
+                        onClick = {
+                            val (waIntent, err) = repository.buildWhatsAppIntent(selected)
+                            if (err != null) {
+                                message = err
+                            } else if (waIntent != null) {
+                                runCatching { whatsappLauncher.launch(waIntent) }
+                                    .onFailure { message = context.getString(R.string.whatsapp_open_failed) }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.add_pack_whatsapp)) }
+                }
+                result?.let { made ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AsyncImage(model = made.sticker, contentDescription = null, modifier = Modifier.size(84.dp))
+                        Column {
+                            Text("512 x 512 - ${made.sticker.length() / 1024} KB - ${made.fps} FPS")
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, made.sticker), "image/webp") }) {
+                                    Text(stringResource(R.string.share))
+                                }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                MediaStoreSaver.save(context, made.sticker, SavedMediaKind.IMAGE, "sticker_maker", width = made.width, height = made.height)
+                                            }
+                                            (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                            snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
+                                        }.onFailure { message = it.message }
+                                    }
+                                }) { Text(stringResource(R.string.save)) }
+                            }
+                        }
+                    }
+                }
+                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Spacer(Modifier.height(8.dp))
             }
+            AdBannerSlot(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         }
-        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Spacer(Modifier.height(24.dp))
-        AdBannerSlot()
+        SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
     }
 }
