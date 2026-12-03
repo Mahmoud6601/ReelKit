@@ -30,8 +30,7 @@ object VaultCrypto {
         while (true) {
             var count = 0; while (count < buffer.size) { val n = input.read(buffer, count, buffer.size - count); if (n < 0) break; count += n }
             if (count == 0 && index > 0) break
-            val iv = ByteArray(12).also(java.security.SecureRandom()::nextBytes)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv)); cipher.updateAAD(aad(index, count))
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding"); cipher.init(Cipher.ENCRYPT_MODE, key); val iv = cipher.iv; require(iv.size == 12) { "Unexpected IV length" }; cipher.updateAAD(aad(index, count))
             val encrypted = cipher.doFinal(buffer, 0, count)
             data.writeByte(iv.size); data.write(iv); data.writeInt(encrypted.size); data.write(encrypted); index++
             if (count == 0 || count < CHUNK_SIZE) break

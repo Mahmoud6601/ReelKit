@@ -86,6 +86,10 @@ object AnimatedWebPEncoder {
         while (pos + 8 <= data.size) { val type = String(data, pos, 4); val n = ByteBuffer.wrap(data, pos+4, 4).order(ByteOrder.LITTLE_ENDIAN).int; require(n >= 0 && pos+8+n <= data.size); chunks += Chunk(type, data.copyOfRange(pos+8, pos+8+n)); pos += 8+n+(n and 1) }
         require(chunks.any { it.type.startsWith("VP8") }); return chunks
     }
+    /** Pure container entry point for JVM verification; payloads are encoded WebP chunks. */
+    internal fun muxForTest(frames: List<List<Pair<String, ByteArray>>>, frameMs: Int): ByteArray =
+        mux(frames.map { frame -> frame.map { (type, bytes) -> Chunk(type, bytes) } }, frameMs)
+
     private fun mux(frames: List<List<Chunk>>, frameMs: Int): ByteArray {
         require(frames.isNotEmpty()); val imageChunks = frames.map { list -> list.filter { it.type in setOf("VP8 ", "VP8L", "ALPH") } }
         val alpha = imageChunks.any { chunks -> chunks.any { it.type == "ALPH" } || chunks.any { it.type == "VP8L" && (it.bytes.getOrNull(4)?.toInt()?.and(0x10) ?: 0) != 0 } }

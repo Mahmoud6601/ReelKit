@@ -34,9 +34,11 @@ object MediaValidator {
             retriever.setDataSource(context, uri)
             extractor.setDataSource(context, uri, null)
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rawWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val rawHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
             val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val width = if (rotation % 180 != 0) rawHeight else rawWidth
+            val height = if (rotation % 180 != 0) rawWidth else rawHeight
             var video: String? = null; var audio: String? = null; var fps: Float? = null; var bitrate: Int? = null
             for (i in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(i)

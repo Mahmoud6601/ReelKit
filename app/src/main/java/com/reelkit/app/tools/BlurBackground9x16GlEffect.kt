@@ -17,6 +17,7 @@ enum class VerticalBackgroundStyle {
 }
 
 /** Builds a 9:16 canvas with a crisp, centered aspect-fit source over a styled background. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class BlurBackground9x16GlEffect(
     private val outputWidth: Int,
     private val style: VerticalBackgroundStyle,

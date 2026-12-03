@@ -1,0 +1,38 @@
+package com.reelkit.app
+
+import com.reelkit.app.links.PublicLinkExtractor as Parser
+import org.junit.Assert.*
+import org.junit.Test
+
+class LinkExtractorParserTest {
+    @Test fun tiktokNestedAndEscapedJson() {
+        assertEquals("https://cdn.test/t.mp4?a=1&b=2", Parser.parseTikTokHtmlOrJson("""{"itemInfo":{"itemStruct":{"video":{"playAddr":"https:\/\/cdn.test\/t.mp4?a=1\u0026b=2"}}}}"""))
+        assertEquals("https://cdn.test/download", Parser.parseTikTokHtmlOrJson("""{"downloadAddr":"https://cdn.test/download"}"""))
+    }
+    @Test fun instagramJsonAndHtml() {
+        assertEquals("https://cdn.test/i.mp4", Parser.parseInstagramHtmlOrJson("""{"graphql":{"shortcode_media":{"video_url":"https://cdn.test/i.mp4"}}}"""))
+        assertEquals("https://cdn.test/i.mp4?a=1&b=2", Parser.parseInstagramHtmlOrJson("""<meta property="og:video" content="https://cdn.test/i.mp4?a=1&amp;b=2">"""))
+    }
+    @Test fun redditListingJsonAndMissingMedia() {
+        val fixture = """[{"data":{"children":[{"data":{"secure_media":{"reddit_video":{"fallback_url":"https://v.redd.it/id/DASH_720.mp4","dash_url":"https://v.redd.it/id/DASHPlaylist.mpd"}}}}]}}]"""
+        assertEquals("https://v.redd.it/id/DASH_720.mp4" to "https://v.redd.it/id/DASHPlaylist.mpd", Parser.parseRedditJson(fixture))
+        assertEquals(null to null, Parser.parseRedditJson("{}"))
+        assertEquals(null to null, Parser.parseRedditJson("broken"))
+    }
+    @Test fun facebookOgVideo() {
+        assertEquals("https://cdn.test/fb.mp4", Parser.parseFacebookHtml("""<html><meta property="og:video" content="https://cdn.test/fb.mp4"></html>"""))
+        assertEquals("https://cdn.test/hd", Parser.parseFacebookHtml("""{"browser_native_hd_url":"https://cdn.test/hd"}"""))
+    }
+    @Test fun twitterSyndicationAndPinterest() {
+        assertEquals("https://cdn.test/x.mp4", Parser.parseTwitterJsonOrHtml("""{"video":{"variants":[{"type":"video/mp4","src":"https://cdn.test/x.mp4"}]}}"""))
+        assertEquals("https://cdn.test/playback", Parser.parseTwitterJsonOrHtml("""{"playbackUrl":"https://cdn.test/playback"}"""))
+        assertEquals("https://cdn.test/p.mp4", Parser.parsePinterestHtmlOrJson("""<script type="application/ld+json">{"contentUrl":"https://cdn.test/p.mp4"}</script>"""))
+        assertEquals("https://cdn.test/pin", Parser.parsePinterestHtmlOrJson("""{"videos":[{"url":"https://cdn.test/pin"}]}"""))
+    }
+    @Test fun absentOrNonHttpMediaReturnsNull() {
+        val parsers = listOf(Parser::parseTikTokHtmlOrJson, Parser::parseInstagramHtmlOrJson, Parser::parseFacebookHtml, Parser::parseTwitterJsonOrHtml, Parser::parsePinterestHtmlOrJson)
+        parsers.forEach { parse ->
+            listOf("", "<html>login required</html>", "{}", """{"contentUrl":"javascript:alert(1)"}""").forEach { assertNull(parse(it)) }
+        }
+    }
+}

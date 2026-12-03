@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object VoiceToolsEngine {
     suspend fun convertBatch(context: Context, uris: List<Uri>, outputDir: File, mp3: Boolean): List<File> = withContext(Dispatchers.IO) {
         outputDir.mkdirs()

@@ -63,26 +63,40 @@ object StatusSplitterEngine {
             val retriever = MediaMetadataRetriever()
             val rotation = try { retriever.setDataSource(context, uri); retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0 } finally { retriever.release() }
             if (rotation in listOf(0, 90, 180, 270)) muxer.setOrientationHint(rotation)
-            for (i in trackMap.indices) extractor.selectTrack(i)
             val requestedStart = segment.startMs * 1000L; val endUs = segment.endMs * 1000L
+            extractor.selectTrack(videoTrack)
             extractor.seekTo(requestedStart, MediaExtractor.SEEK_TO_NEXT_SYNC)
             var baseUs = extractor.sampleTime.coerceAtLeast(requestedStart)
             if (baseUs < 0) baseUs = requestedStart
+            extractor.unselectTrack(videoTrack)
             muxer.start(); started = true
             val maxBuffer = (0 until extractor.trackCount).mapNotNull { i -> runCatching { extractor.getTrackFormat(i).getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrNull() }.maxOrNull()?.coerceAtMost(32 * 1024 * 1024) ?: 2 * 1024 * 1024
             val buffer = java.nio.ByteBuffer.allocateDirect(maxBuffer.coerceAtLeast(256 * 1024))
             val info = MediaCodec.BufferInfo()
-            while (extractor.sampleTime >= 0 && extractor.sampleTime < endUs) {
-                val sourceTrack = extractor.sampleTrackIndex
-                if (sourceTrack in outputMap.indices && outputMap[sourceTrack] >= 0 && extractor.sampleTime >= baseUs) {
-                    buffer.clear(); val size = extractor.readSampleData(buffer, 0)
-                    if (size > 0) {
-                        info.set(0, size, extractor.sampleTime - baseUs, extractor.sampleFlags)
-                        muxer.writeSampleData(outputMap[sourceTrack], buffer, info)
+            var videoSamples = 0
+            for (i in trackMap.indices) {
+                if (outputMap[i] < 0) continue
+                extractor.selectTrack(i)
+                extractor.seekTo(baseUs, if (i == videoTrack) MediaExtractor.SEEK_TO_CLOSEST_SYNC else MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+                while (extractor.sampleTime >= 0) {
+                    val sampleTime = extractor.sampleTime
+                    if (sampleTime >= endUs) break
+                    if (sampleTime >= baseUs) {
+                        buffer.clear(); val size = extractor.readSampleData(buffer, 0)
+                        if (size > 0) {
+                            val sampleFlags = extractor.sampleFlags
+                            val codecFlags = (if (sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0) or
+                                (if (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) MediaCodec.BUFFER_FLAG_PARTIAL_FRAME else 0)
+                            info.set(0, size, sampleTime - baseUs, codecFlags)
+                            muxer.writeSampleData(outputMap[i], buffer, info)
+                            if (i == videoTrack) videoSamples++
+                        }
                     }
+                    if (!extractor.advance()) break
                 }
-                if (!extractor.advance()) break
+                extractor.unselectTrack(i)
             }
+            check(videoSamples > 0) { "No video frames in segment" }
             return output
         } catch (e: Exception) { output.delete(); throw e }
         finally { if (started) runCatching { muxer?.stop() }; muxer?.release(); extractor.release() }
@@ -121,6 +135,7 @@ object FrameGrabberEngine {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object Media3Export {
     suspend fun export(context: Context, uri: Uri, output: File, removeVideo: Boolean = false, removeAudio: Boolean = false, startMs: Long? = null, endMs: Long? = null, effects: List<Effect> = emptyList(), videoBitrate: Int? = null, audioProcessors: List<AudioProcessor> = emptyList()): File = withContext(Dispatchers.Main.immediate) { suspendCancellableCoroutine { continuation ->
         val clipping = if (startMs != null && endMs != null) MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build() else MediaItem.ClippingConfiguration.UNSET
@@ -158,15 +173,18 @@ object Media3Export {
     } }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object VerticalBlurEngine {
     fun verticalEffect(width: Int, style: VerticalBackgroundStyle = VerticalBackgroundStyle.BLURRED_VIDEO): List<Effect> = listOf(BlurBackground9x16GlEffect(width, style))
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object VideoCompressorEngine {
     suspend fun compress(context: Context, uri: Uri, output: File, plan: CompressionPlan): File =
         Media3Export.export(context, uri, output, effects = listOf(Presentation.createForHeight(plan.targetHeight)), videoBitrate = plan.videoBitrate)
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object QuickEditEngine {
     fun speedEffect(speed: Float): List<Effect> {
         val rate = speed.coerceIn(.5f, 2f)
