@@ -25,6 +25,7 @@ data class UserPreferences(
     val vaultLockoutUntilMs: Long = 0,
     val whatsappTreeUri: String? = null,
     val whatsappBusinessTreeUri: String? = null,
+    val customStatusTreeUri: String? = null,
     val lastInterstitialTimestampMs: Long = 0,
     val unlockedAudiogramThemes: Set<String> = emptySet(),
 )
@@ -38,6 +39,7 @@ class UserPreferencesRepository(private val context: Context) {
             vaultPinHash = prefs[Keys.pinHash], vaultPinSalt = prefs[Keys.pinSalt],
             vaultFailedAttempts = prefs[Keys.failedAttempts] ?: 0, vaultLockoutUntilMs = prefs[Keys.lockout] ?: 0,
             whatsappTreeUri = prefs[Keys.whatsappTree], whatsappBusinessTreeUri = prefs[Keys.businessTree],
+            customStatusTreeUri = prefs[Keys.customTree],
             lastInterstitialTimestampMs = prefs[Keys.interstitial] ?: 0,
             unlockedAudiogramThemes = prefs[Keys.audiogramThemes] ?: emptySet(),
         )
@@ -50,6 +52,7 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun setVaultAttempts(attempts: Int, lockoutUntilMs: Long) = context.userPreferencesDataStore.edit { it[Keys.failedAttempts] = attempts; it[Keys.lockout] = lockoutUntilMs }
     suspend fun setWhatsAppTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.whatsappTree) else it[Keys.whatsappTree] = uri }
     suspend fun setWhatsAppBusinessTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.businessTree) else it[Keys.businessTree] = uri }
+    suspend fun setCustomStatusTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.customTree) else it[Keys.customTree] = uri }
     suspend fun setLastInterstitialTimestamp(value: Long) = context.userPreferencesDataStore.edit { it[Keys.interstitial] = value }
     suspend fun unlockAudiogramTheme(value: String) = context.userPreferencesDataStore.edit { it[Keys.audiogramThemes] = it[Keys.audiogramThemes].orEmpty() + value }
 
@@ -63,7 +66,11 @@ class UserPreferencesRepository(private val context: Context) {
         val lockout = longPreferencesKey("vault_lockout_until_ms")
         val whatsappTree = stringPreferencesKey("whatsapp_tree_uri")
         val businessTree = stringPreferencesKey("whatsapp_business_tree_uri")
+        val customTree = stringPreferencesKey("custom_status_tree_uri")
         val interstitial = longPreferencesKey("last_interstitial_timestamp_ms")
         val audiogramThemes = stringSetPreferencesKey("unlocked_audiogram_themes")
     }
 }
+
+
+

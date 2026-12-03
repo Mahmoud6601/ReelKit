@@ -20,6 +20,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import com.reelkit.app.R
 import com.reelkit.app.di.AppContainer
 import com.reelkit.app.ui.screens.HomeScreen
@@ -28,6 +30,16 @@ import com.reelkit.app.ui.screens.SettingsScreen
 import com.reelkit.app.ui.screens.ToolScreen
 import com.reelkit.app.ui.screens.ToolsScreen
 import com.reelkit.app.ui.screens.VaultScreen
+import com.reelkit.app.tools.StatusSplitterScreen
+import com.reelkit.app.tools.VideoCompressorScreen
+import com.reelkit.app.tools.AudioExtractorScreen
+import com.reelkit.app.tools.VerticalBlurScreen
+import com.reelkit.app.tools.QuickEditScreen
+import com.reelkit.app.tools.FrameGrabberScreen
+import com.reelkit.app.whatsapp.status.StatusSaverScreen
+import com.reelkit.app.whatsapp.stickers.StickerMakerScreen
+import com.reelkit.app.whatsapp.voice.VoiceToolsScreen
+import android.net.Uri
 
 @Composable
 fun ReelKitApp(container: AppContainer, sharedIntent: Intent?) {
@@ -51,7 +63,13 @@ fun ReelKitApp(container: AppContainer, sharedIntent: Intent?) {
             }
         }
     }) { padding ->
-        val startDestination = if (sharedIntent?.action == Intent.ACTION_SEND) ReelKitRoute.LinkSaver.path else ReelKitRoute.Home.path
+        val startDestination = when {
+            sharedIntent?.action == Intent.ACTION_SEND_MULTIPLE -> ReelKitRoute.StatusSplitter.path
+            sharedIntent?.action == Intent.ACTION_SEND && sharedIntent.type?.startsWith("video/") == true -> ReelKitRoute.VideoCompressor.path
+            sharedIntent?.action == Intent.ACTION_SEND && sharedIntent.type?.startsWith("audio/") == true -> ReelKitRoute.AudioExtractor.path
+            sharedIntent?.action == Intent.ACTION_SEND -> ReelKitRoute.LinkSaver.path
+            else -> ReelKitRoute.Home.path
+        }
         NavHost(navController = navController, startDestination = startDestination, modifier = androidx.compose.ui.Modifier.padding(padding)) {
             composable(ReelKitRoute.Home.path) { HomeScreen(container) { navController.navigate(it.path) } }
             composable(ReelKitRoute.Tools.path) { ToolsScreen { navController.navigate(it.path) } }
@@ -62,7 +80,34 @@ fun ReelKitApp(container: AppContainer, sharedIntent: Intent?) {
                 ReelKitRoute.LinkSaver, ReelKitRoute.StatusSplitter, ReelKitRoute.VideoCompressor,
                 ReelKitRoute.AudioExtractor, ReelKitRoute.VerticalBlur, ReelKitRoute.QuickEdit,
                 ReelKitRoute.FrameGrabber, ReelKitRoute.StatusSaver, ReelKitRoute.StickerMaker, ReelKitRoute.VoiceTools,
-            ).forEach { route -> composable(route.path) { ToolScreen(route, sharedIntent) { navController.popBackStack() } } }
+            ).forEach { route ->
+                val acceptsUri = route == ReelKitRoute.StatusSplitter || route == ReelKitRoute.VideoCompressor || route == ReelKitRoute.AudioExtractor || route == ReelKitRoute.StickerMaker || route == ReelKitRoute.VoiceTools
+                val destination = if (acceptsUri) "${route.path}?initialUri={initialUri}" else route.path
+                val arguments = if (acceptsUri) listOf(navArgument("initialUri") { type = NavType.StringType; nullable = true; defaultValue = null }) else emptyList()
+                composable(destination, arguments = arguments) { entry ->
+                val incoming = sharedIntent?.let { intent ->
+                    if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+                        if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.firstOrNull()
+                        else @Suppress("DEPRECATION") (intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.firstOrNull())
+                    } else if (android.os.Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                    else @Suppress("DEPRECATION") (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+                } ?: sharedIntent?.data ?: entry.arguments?.getString("initialUri")?.let(Uri::parse)
+                val back: () -> Unit = { navController.popBackStack(); Unit }
+                when (route) {
+                    ReelKitRoute.StatusSplitter -> StatusSplitterScreen(container, incoming, back)
+                    ReelKitRoute.VideoCompressor -> VideoCompressorScreen(container, incoming, back)
+                    ReelKitRoute.AudioExtractor -> AudioExtractorScreen(container, incoming, back)
+                    ReelKitRoute.VerticalBlur -> VerticalBlurScreen(container, incoming, back)
+                    ReelKitRoute.QuickEdit -> QuickEditScreen(container, incoming, back)
+                    ReelKitRoute.FrameGrabber -> FrameGrabberScreen(container, incoming, back)
+                    ReelKitRoute.StatusSaver -> StatusSaverScreen(container.preferences) { tool, uri -> navController.navigate("$tool?initialUri=${Uri.encode(uri.toString())}") }
+                    ReelKitRoute.StickerMaker -> StickerMakerScreen(container.database, incoming)
+                    ReelKitRoute.VoiceTools -> VoiceToolsScreen(incoming, container.preferences, back)
+                    else -> ToolScreen(route, sharedIntent, back)
+                }
+            } }
         }
     }
 }
+
+

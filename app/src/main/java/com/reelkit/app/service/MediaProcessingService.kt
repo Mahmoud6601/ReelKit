@@ -1,10 +1,66 @@
 package com.reelkit.app.service
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.os.Build
 import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import com.reelkit.app.MainActivity
+import com.reelkit.app.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
-/** Foundation stub. Media processing jobs are introduced in a later milestone. */
 class MediaProcessingService : Service() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var title = "ReelKit"
+    private val manager by lazy { getSystemService(NotificationManager::class.java) }
+
+    override fun onCreate() {
+        super.onCreate()
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.processing_channel), NotificationManager.IMPORTANCE_LOW))
+        serviceScope.launch { (application as com.reelkit.app.ReelKitApplication).container.processingJobs.state.collectLatest { state ->
+            when (state) {
+                is ProcessingJobState.Running -> { title = state.title; show(state.progressFloat, state.stepLabel) }
+                else -> if (state !is ProcessingJobState.Idle) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf() }
+            }
+        } }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> { title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.processing); show(0f, getString(R.string.processing)) }
+            ACTION_CANCEL -> { serviceScope.launch { (application as com.reelkit.app.ReelKitApplication).container.processingJobs.cancel() } }
+            ACTION_STOP -> { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId) }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun show(progress: Float, step: String) {
+        val cancel = PendingIntent.getService(this, 41, Intent(this, MediaProcessingService::class.java).setAction(ACTION_CANCEL), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 42, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID).setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle(title)
+            .setContentText(step.ifBlank { getString(R.string.processing) }).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .setProgress(100, (progress * 100).toInt(), progress <= 0f).addAction(0, getString(R.string.cancel), cancel).build()
+        startForeground(NOTIFICATION_ID, notification)
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+    override fun onDestroy() { serviceScope.cancel(); super.onDestroy() }
+
+    companion object {
+        const val ACTION_START = "com.reelkit.app.processing.START"
+        const val ACTION_STOP = "com.reelkit.app.processing.STOP"
+        const val ACTION_CANCEL = "com.reelkit.app.processing.CANCEL"
+        const val EXTRA_TITLE = "title"
+        private const val CHANNEL_ID = "reelkit_processing"
+        private const val NOTIFICATION_ID = 8701
+    }
 }

@@ -34,6 +34,7 @@ interface TagDao {
 @Dao
 interface StickerDao {
     @Query("SELECT * FROM sticker_packs ORDER BY createdAt DESC") fun packs(): Flow<List<StickerPackEntity>>
+    @Query("SELECT * FROM sticker_packs WHERE identifier = :identifier LIMIT 1") suspend fun pack(identifier: String): StickerPackEntity?
     @Query("SELECT * FROM sticker_items WHERE packIdentifier = :packIdentifier") fun items(packIdentifier: String): Flow<List<StickerItemEntity>>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun savePack(pack: StickerPackEntity)
     @Insert suspend fun addSticker(item: StickerItemEntity): Long
