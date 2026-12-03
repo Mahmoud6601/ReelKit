@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -176,9 +177,9 @@ fun HomeScreen(
 
 @Composable
 private fun MediaRow(item: MediaItemEntity, imageLoader: ImageLoader, onClick: () -> Unit) {
-    StudioCard {
+    StudioCard(onClick = onClick) {
         Row(
-            Modifier.fillMaxWidth().clickable(onClick = onClick),
+            Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -226,7 +227,7 @@ fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
             ToolSpec(R.string.voice_tools, R.string.voice_tools_sub, Icons.Rounded.GraphicEq, ReelKitRoute.VoiceTools, ReelKitPalette.cyan),
         ),
     )
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(Modifier.fillMaxSize().testTag("tools_list"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item { Text(stringResource(R.string.tools), style = MaterialTheme.typography.headlineMedium) }
         categories.forEach { (heading, tools) ->
             item { Text(stringResource(heading), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
@@ -236,7 +237,8 @@ fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
                     stringResource(tool.subtitle),
                     tool.accent,
                     { Icon(tool.icon, contentDescription = null, tint = tool.accent) },
-                    Modifier.clickable { onTool(tool.route) },
+                    modifier = Modifier.testTag("tool_card_${tool.route.path}"),
+                    onClick = { onTool(tool.route) },
                 )
             }
         }

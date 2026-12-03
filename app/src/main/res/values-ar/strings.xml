@@ -81,7 +81,7 @@
     <string name="processing_channel">معالجة الوسائط</string>
     <string name="choose_video">اختر فيديو</string>
     <string name="choose_another_video">اختر فيديو آخر</string>
-    <string name="pick_audio_or_video">اختر ملفاً صوتياً</string>
+    <string name="pick_audio_or_video">أو اختر ملفاً صوتياً</string>
     <string name="replace_audio">استبدال الصوت</string>
     <string name="choose_audio">اختر ملفاً صوتياً</string>
     <string name="audio_selected">تم اختيار الصوت</string>
@@ -119,7 +119,7 @@
     <string name="whatsapp_optimal">واتساب ≤١٥ م.ب</string>
     <string name="space_saver">توفير المساحة</string>
     <string name="custom_target">حجم مخصص</string>
-    <string name="compression_plan">الحجم المستهدف %1$d م.ب · %2$d كيلوبت/ث · الضلع الأقصر %3$d بكسل</string>
+    <string name="compression_plan">الحجم المستهدف %1$.1f م.ب · %2$d كيلوبت/ث · الضلع الأقصر %3$d بكسل</string>
     <string name="silent_video">لا يحتوي هذا الفيديو على مسار صوت.</string>
     <string name="m4a_aac">M4A ‏(AAC)</string>
     <string name="mp3">MP3</string>
@@ -254,4 +254,5 @@
     <string name="source_tool_link">حفظ الروابط</string>
     <string name="source_tool_vault">الخزنة الخاصة</string>
     <string name="part_chip">الجزء %1$d</string>
+    <string name="sticker_result_meta">512 × 512 · %1$d كيلوبايت · %2$d إطار/ث</string>
 </resources>

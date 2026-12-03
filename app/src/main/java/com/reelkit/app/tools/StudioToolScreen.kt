@@ -220,7 +220,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 FilterChip(preset == CompressionPreset.CUSTOM, { preset = CompressionPreset.CUSTOM }, label = { Text(stringResource(R.string.custom_target)) })
                                 if (preset == CompressionPreset.CUSTOM) Slider(value = customMb, onValueChange = { customMb = it }, valueRange = 2f..100f)
                                 val plan = CompressionCalculator.calculate(info!!.durationMs, info!!.sizeBytes, info!!.width, info!!.height, preset, customMb)
-                                Text(stringResource(R.string.compression_plan, plan.targetBytes / (1024 * 1024), plan.videoBitrate / 1000, plan.targetHeight))
+                                Text(stringResource(R.string.compression_plan, plan.targetBytes / (1024f * 1024f), plan.videoBitrate / 1000, plan.targetHeight))
                             }
                         }
                         ReelKitRoute.AudioExtractor -> {

@@ -239,17 +239,22 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                 ) { Text(stringResource(R.string.share)) }
                 Text(stringResource(R.string.open_in_tool), style = MaterialTheme.typography.titleMedium)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    listOf(
-                        R.string.split_status to "tool/status-splitter",
-                        R.string.compress_video to "tool/video-compressor",
-                        R.string.audio_extractor to "tool/audio-extractor",
-                        R.string.vertical_blur to "tool/vertical-blur",
-                        R.string.quick_edit to "tool/quick-edit",
-                        R.string.frame_grabber to "tool/frame-grabber",
-                        R.string.make_sticker to "tool/sticker-maker",
-                        R.string.voice_tools to "tool/voice-tools",
-                        R.string.vault to "vault",
-                    ).forEach { (label, route) ->
+                    val handoffOptions = if (videoTab) {
+                        listOf(
+                            R.string.split_status to "tool/status-splitter",
+                            R.string.compress_video to "tool/video-compressor",
+                            R.string.audio_extractor to "tool/audio-extractor",
+                            R.string.vertical_blur to "tool/vertical-blur",
+                            R.string.quick_edit to "tool/quick-edit",
+                            R.string.frame_grabber to "tool/frame-grabber",
+                            R.string.make_sticker to "tool/sticker-maker",
+                            R.string.voice_tools to "tool/voice-tools",
+                            R.string.vault to "vault",
+                        )
+                    } else {
+                        listOf(R.string.vault to "vault")
+                    }
+                    handoffOptions.forEach { (label, route) ->
                         TextButton(onClick = { selected = null; onOpenTool(route, uri) }) {
                             Text(stringResource(label))
                         }

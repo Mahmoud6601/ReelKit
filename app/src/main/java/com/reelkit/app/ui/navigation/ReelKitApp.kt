@@ -28,10 +28,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -78,6 +78,22 @@ fun ReelKitApp(
         nav.navigate("$route?initialUri=${Uri.encode(uri.toString())}")
     }
 
+    fun navigateToTab(route: ReelKitRoute) {
+        if (route == ReelKitRoute.Home) {
+            if (!nav.popBackStack(ReelKitRoute.Home.path, inclusive = false)) {
+                nav.navigate(ReelKitRoute.Home.path) {
+                    popUpTo(0)
+                    launchSingleTop = true
+                }
+            }
+        } else {
+            nav.navigate(route.path) {
+                popUpTo(ReelKitRoute.Home.path) { inclusive = false }
+                launchSingleTop = true
+            }
+        }
+    }
+
     LaunchedEffect(sharedIntent) {
         val intent = sharedIntent ?: return@LaunchedEffect
         val uri = (
@@ -106,14 +122,9 @@ fun ReelKitApp(
                 val currentBase = current?.substringBefore('?')
                 tabs.forEach { (route, label, icon) ->
                     NavigationBarItem(
+                        modifier = Modifier.testTag("nav_${route.path}"),
                         selected = currentBase == route.path || (route == ReelKitRoute.Tools && currentBase?.startsWith("tool/") == true),
-                        onClick = {
-                            nav.navigate(route.path) {
-                                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
+                        onClick = { navigateToTab(route) },
                         icon = { Icon(icon, null) },
                         label = { Text(stringResource(label)) },
                     )
@@ -125,14 +136,20 @@ fun ReelKitApp(
             composable(ReelKitRoute.Home.path) {
                 HomeScreen(
                     container = container,
-                    navigate = { nav.navigate(it.path) },
+                    navigate = { dest ->
+                        if (dest in listOf(ReelKitRoute.Home, ReelKitRoute.Tools, ReelKitRoute.Library, ReelKitRoute.Vault)) {
+                            navigateToTab(dest)
+                        } else {
+                            nav.navigate(dest.path) { launchSingleTop = true }
+                        }
+                    },
                     onOpenLink = { url ->
-                        if (url.isNullOrBlank()) nav.navigate(ReelKitRoute.LinkSaver.path)
-                        else nav.navigate("${ReelKitRoute.LinkSaver.path}?initialUrl=${Uri.encode(url)}")
+                        if (url.isNullOrBlank()) nav.navigate(ReelKitRoute.LinkSaver.path) { launchSingleTop = true }
+                        else nav.navigate("${ReelKitRoute.LinkSaver.path}?initialUrl=${Uri.encode(url)}") { launchSingleTop = true }
                     },
                 )
             }
-            composable(ReelKitRoute.Tools.path) { ToolsScreen { nav.navigate(it.path) } }
+            composable(ReelKitRoute.Tools.path) { ToolsScreen { nav.navigate(it.path) { launchSingleTop = true } } }
             composable(ReelKitRoute.Library.path) { LibraryScreen(container) { route, uri -> openUriTool(route, uri) } }
             composable(
                 "${ReelKitRoute.Vault.path}?initialUri={initialUri}",

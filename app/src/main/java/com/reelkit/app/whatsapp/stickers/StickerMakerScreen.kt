@@ -123,7 +123,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                     value = startMs.toFloat(),
                     onValueChange = {
                         startMs = it.toLong().coerceAtMost((durationMs - 1_000L).coerceAtLeast(0))
-                        if (endMs - startMs < 1_000L) endMs = (startMs + 1_000L).coerceAtMost(durationMs)
+                        endMs = endMs.coerceIn((startMs + 1_000L).coerceAtMost(durationMs), minOf(durationMs, startMs + 5_000L))
                     },
                     valueRange = 0f..(durationMs - 1_000L).coerceAtLeast(0L).toFloat(),
                 )
@@ -223,7 +223,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         AsyncImage(model = made.sticker, contentDescription = null, modifier = Modifier.size(84.dp))
                         Column {
-                            Text("512 x 512 - ${made.sticker.length() / 1024} KB - ${made.fps} FPS")
+                            Text(stringResource(R.string.sticker_result_meta, made.sticker.length() / 1024, made.fps))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = { MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, made.sticker), "image/webp") }) {
                                     Text(stringResource(R.string.share))

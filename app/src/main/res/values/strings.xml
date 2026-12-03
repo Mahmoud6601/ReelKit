@@ -81,7 +81,7 @@
     <string name="processing_channel">Media processing</string>
     <string name="choose_video">Choose a video</string>
     <string name="choose_another_video">Choose another video</string>
-    <string name="pick_audio_or_video">Choose audio file</string>
+    <string name="pick_audio_or_video">Or choose an audio file</string>
     <string name="replace_audio">Replace audio</string>
     <string name="choose_audio">Choose audio file</string>
     <string name="audio_selected">Audio selected</string>
@@ -119,7 +119,7 @@
     <string name="whatsapp_optimal">WhatsApp ≤15 MB</string>
     <string name="space_saver">Space saver</string>
     <string name="custom_target">Custom size</string>
-    <string name="compression_plan">Target %1$d MB · %2$d kbps · %3$d px short side</string>
+    <string name="compression_plan">Target %1$.1f MB · %2$d kbps · %3$d px short side</string>
     <string name="silent_video">This video has no audio track.</string>
     <string name="m4a_aac">M4A (AAC)</string>
     <string name="mp3">MP3</string>
@@ -254,4 +254,5 @@
     <string name="source_tool_link">Link Saver</string>
     <string name="source_tool_vault">Private Vault</string>
     <string name="part_chip">Part %1$d</string>
+    <string name="sticker_result_meta">512 × 512 · %1$d KB · %2$d FPS</string>
 </resources>

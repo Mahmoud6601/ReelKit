@@ -111,7 +111,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                 ReelKitTopBar(stringResource(R.string.voice_tools), onBack)
                 TabRow(selectedTabIndex = tab) {
                     listOf(R.string.convert, R.string.merge, R.string.audiogram_video).forEachIndexed { index, label ->
-                        Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(label)) })
+                        Tab(selected = tab == index, onClick = { tab = index; result = null; message = null }, text = { Text(stringResource(label)) })
                     }
                 }
                 when (tab) {
