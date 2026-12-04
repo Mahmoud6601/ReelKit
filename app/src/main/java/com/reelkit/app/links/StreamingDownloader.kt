@@ -40,7 +40,8 @@ object MediaMagicValidator {
         val flac = header.size >= 4 && header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() &&
             header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte()
         val flv = header.size >= 3 && header[0] == 'F'.code.toByte() && header[1] == 'L'.code.toByte() && header[2] == 'V'.code.toByte()
-        val mpegTs = (header[0].toInt() and 0xFF) == 0x47
+        val mpegTs = (header.size >= 189 && (header[0].toInt() and 0xFF) == 0x47 && (header[188].toInt() and 0xFF) == 0x47) ||
+            (header.size >= 197 && (header[4].toInt() and 0xFF) == 0x47 && (header[196].toInt() and 0xFF) == 0x47)
         if (ftyp || ebml || id3 || mpegSync || ogg || riff || flac || flv || mpegTs) return true
 
         val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
@@ -80,7 +81,7 @@ class StreamingDownloader {
                 val total = body.contentLength().coerceAtLeast(0L)
                 if (total > MAX_DOWNLOAD_BYTES) error("File exceeds 500 MB limit")
                 var done = 0L
-                val headerBuf = ByteArray(32)
+                val headerBuf = ByteArray(256)
                 var headerLen = 0
                 var magicVerified = false
                 body.byteStream().use { input ->
@@ -96,7 +97,7 @@ class StreamingDownloader {
                                 val take = minOf(count, headerBuf.size - headerLen)
                                 System.arraycopy(buffer, 0, headerBuf, headerLen, take)
                                 headerLen += take
-                                if (headerLen >= 12) {
+                                if (headerLen >= 197) {
                                     check(MediaMagicValidator.isRecognizableMedia(headerBuf.copyOf(headerLen), contentType)) {
                                         "Downloaded content is not recognizable media"
                                     }

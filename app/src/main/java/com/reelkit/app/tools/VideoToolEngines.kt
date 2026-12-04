@@ -317,7 +317,13 @@ object FrameGrabberEngine {
 
             val file = destination ?: File(context.cacheDir, "frame_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
             file.parentFile?.mkdirs()
-            FileOutputStream(file).use { active.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 96, it) }
+            val encodedOk = FileOutputStream(file).use {
+                active.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 96, it)
+            }
+            if (!encodedOk || !file.isFile || file.length() <= 0L) {
+                file.delete()
+                error("Failed to encode frame")
+            }
             file
         } finally {
             scaled?.recycle()

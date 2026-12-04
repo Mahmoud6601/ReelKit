@@ -75,6 +75,7 @@ fun ReelKitApp(
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
     var sharedQueue by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var sharedQueueIsAudio by rememberSaveable { mutableStateOf(false) }
     val chooserUri = sharedQueue.firstOrNull()?.toUri()
     val tabs = listOf(
         Triple(ReelKitRoute.Home, R.string.home, Icons.Rounded.Home),
@@ -131,6 +132,7 @@ fun ReelKitApp(
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> {
                 takePersistable(uri)
+                sharedQueueIsAudio = false
                 sharedQueue = listOf(uri.toString())
                 consumed = true
             }
@@ -145,6 +147,7 @@ fun ReelKitApp(
                 val list = uris.orEmpty()
                 if (list.isNotEmpty()) {
                     list.forEach(::takePersistable)
+                    sharedQueueIsAudio = intent.type?.startsWith("audio/") == true
                     sharedQueue = list.map(Uri::toString)
                     consumed = true
                 }
@@ -245,16 +248,26 @@ fun ReelKitApp(
                     }
                 }
                 LazyColumn {
-                    listOf(
-                        ReelKitRoute.StatusSplitter,
-                        ReelKitRoute.VideoCompressor,
-                        ReelKitRoute.AudioExtractor,
-                        ReelKitRoute.VerticalBlur,
-                        ReelKitRoute.QuickEdit,
-                        ReelKitRoute.FrameGrabber,
-                        ReelKitRoute.StickerMaker,
-                        ReelKitRoute.Vault,
-                    ).forEach { r ->
+                    val toolChoices = if (sharedQueueIsAudio) {
+                        listOf(
+                            ReelKitRoute.VoiceTools,
+                            ReelKitRoute.AudioExtractor,
+                            ReelKitRoute.Vault,
+                        )
+                    } else {
+                        listOf(
+                            ReelKitRoute.StatusSplitter,
+                            ReelKitRoute.VideoCompressor,
+                            ReelKitRoute.AudioExtractor,
+                            ReelKitRoute.VerticalBlur,
+                            ReelKitRoute.QuickEdit,
+                            ReelKitRoute.FrameGrabber,
+                            ReelKitRoute.StickerMaker,
+                            ReelKitRoute.VoiceTools,
+                            ReelKitRoute.Vault,
+                        )
+                    }
+                    toolChoices.forEach { r ->
                         item {
                             val label = when (r) {
                                 ReelKitRoute.StatusSplitter -> R.string.status_splitter
@@ -264,6 +277,7 @@ fun ReelKitApp(
                                 ReelKitRoute.QuickEdit -> R.string.quick_edit
                                 ReelKitRoute.FrameGrabber -> R.string.frame_grabber
                                 ReelKitRoute.StickerMaker -> R.string.sticker_maker
+                                ReelKitRoute.VoiceTools -> R.string.voice_tools
                                 else -> R.string.vault
                             }
                             TextButton(onClick = { sharedQueue = sharedQueue.drop(1); openUriTool(r.path, uri) }) {

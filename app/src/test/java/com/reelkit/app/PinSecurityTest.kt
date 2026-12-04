@@ -80,4 +80,15 @@ class PinSecurityTest {
         assertTrue(PinSecurity.verifyEncodedAnswer("مدرسه الامل الكبري", salt, arHash).matched)
         assertTrue(PinSecurity.verifyEncodedAnswer("مدرسة  الإمل  الكبرى", salt, arHash).matched)
     }
+
+    @Test fun legacyRecoveryAnswersWithArabicVariantsStillMatchAndFlagRehash() {
+        val salt = PinSecurity.generateSalt()
+        val legacyRaw = java.util.Base64.getEncoder().encodeToString(
+            PinSecurity.hashPin("مدرسة القاهرة", salt, PinSecurity.LEGACY_PBKDF2_ITERATIONS),
+        )
+        val result = PinSecurity.verifyEncodedAnswer("مدرسة القاهرة", salt, legacyRaw)
+        assertTrue(result.matched)
+        assertTrue(result.needsRehash)
+        assertFalse(PinSecurity.verifyEncodedAnswer("إجابة خطأ", salt, legacyRaw).matched)
+    }
 }

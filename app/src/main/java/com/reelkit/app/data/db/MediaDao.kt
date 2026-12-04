@@ -110,7 +110,7 @@ interface StickerDao {
     @Query("SELECT * FROM sticker_items WHERE packIdentifier = :packIdentifier")
     fun itemsSync(packIdentifier: String): List<StickerItemEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @androidx.room.Upsert
     suspend fun savePack(pack: StickerPackEntity)
 
     @Insert

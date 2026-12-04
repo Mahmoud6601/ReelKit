@@ -66,6 +66,9 @@ object PinSecurity {
     fun hashAnswerEncoded(answer: String, salt: ByteArray, iterations: Int = PBKDF2_ITERATIONS): String =
         "$HASH_PREFIX$iterations:${Base64.getEncoder().encodeToString(hashAnswer(answer, salt, iterations))}"
 
+    private fun normalizeLegacyAnswer(answer: String): String =
+        answer.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+
     fun verifyAnswer(answer: String, salt: ByteArray, expectedHash: ByteArray, iterations: Int = PBKDF2_ITERATIONS): Boolean {
         val normalized = normalizeAnswer(answer)
         if (normalized.length < MIN_RECOVERY_ANSWER_LENGTH) return false
@@ -73,11 +76,23 @@ object PinSecurity {
     }
 
     fun verifyEncodedAnswer(answer: String, salt: ByteArray, storedHash: String): PinVerifyResult {
-        val normalized = normalizeAnswer(answer)
-        if (normalized.length < MIN_RECOVERY_ANSWER_LENGTH) return PinVerifyResult(matched = false, needsRehash = false)
         val (iterations, expectedBytes) = decodeStoredHash(storedHash) ?: return PinVerifyResult(matched = false, needsRehash = false)
-        val matched = MessageDigest.isEqual(hashPin(normalized, salt, iterations), expectedBytes)
-        return PinVerifyResult(matched = matched, needsRehash = matched && iterations < PBKDF2_ITERATIONS)
+        val isLegacyFormat = !storedHash.startsWith(HASH_PREFIX)
+        val normalized = normalizeAnswer(answer)
+        if (normalized.length >= MIN_RECOVERY_ANSWER_LENGTH &&
+            MessageDigest.isEqual(hashPin(normalized, salt, iterations), expectedBytes)
+        ) {
+            return PinVerifyResult(matched = true, needsRehash = iterations < PBKDF2_ITERATIONS || isLegacyFormat)
+        }
+        if (isLegacyFormat) {
+            val legacyNormalized = normalizeLegacyAnswer(answer)
+            if (legacyNormalized.isNotEmpty() &&
+                MessageDigest.isEqual(hashPin(legacyNormalized, salt, iterations), expectedBytes)
+            ) {
+                return PinVerifyResult(matched = true, needsRehash = true)
+            }
+        }
+        return PinVerifyResult(matched = false, needsRehash = false)
     }
 
     private fun decodeStoredHash(stored: String): Pair<Int, ByteArray>? = runCatching {

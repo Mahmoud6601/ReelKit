@@ -130,7 +130,7 @@ object VoiceToolsEngine {
 
     suspend fun extractWaveform(context: Context, uri: Uri, bars: Int = 60) = AudioTranscoder.extractPcmWaveform(context, uri, bars)
 
-    private fun audioDurationMs(context: Context, uri: Uri): Long {
+    internal fun audioDurationMs(context: Context, uri: Uri): Long {
         val retriever = MediaMetadataRetriever()
         val retrieverDuration = try {
             retriever.setDataSource(context, uri)
@@ -187,13 +187,7 @@ object AudiogramRenderer {
         theme: Int = 0,
         title: String = "ReelKit",
     ): File = withContext(Dispatchers.Default) {
-        val retriever = MediaMetadataRetriever()
-        val duration = try {
-            retriever.setDataSource(context, uri)
-            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 1_000L).coerceIn(1_000L, 180_000L)
-        } finally {
-            retriever.release()
-        }
+        val duration = VoiceToolsEngine.audioDurationMs(context, uri).coerceIn(1_000L, 180_000L)
 
         val width = 720
         val height = if (square) 720 else 1280

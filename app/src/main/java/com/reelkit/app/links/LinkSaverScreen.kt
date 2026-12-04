@@ -255,24 +255,31 @@ fun LinkSaverScreen(
                             scope.launch {
                                 runCatching {
                                     val ext = file.extension.ifBlank { "mp4" }
-                                    val encrypted = withContext(Dispatchers.IO) {
-                                        File(context.filesDir, "vault/download_${System.currentTimeMillis()}.$ext.rkv").also {
-                                            it.parentFile?.mkdirs()
-                                            File(it.parentFile, ".nomedia").createNewFile()
-                                            VaultCrypto.encrypt(file, it)
+                                    val encrypted = com.reelkit.app.vault.runWithVaultAuth(context) {
+                                        withContext(Dispatchers.IO) {
+                                            File(context.filesDir, "vault/download_${System.currentTimeMillis()}.$ext.rkv").also {
+                                                it.parentFile?.mkdirs()
+                                                File(it.parentFile, ".nomedia").createNewFile()
+                                                VaultCrypto.encrypt(file, it, context)
+                                            }
                                         }
                                     }
-                                    container.database.mediaDao().upsert(
-                                        MediaItemEntity(
-                                            title = file.nameWithoutExtension,
-                                            uriString = Uri.fromFile(encrypted).toString(),
-                                            filePath = encrypted.absolutePath,
-                                            mediaType = if (ext == "m4a") MediaType.AUDIO else MediaType.VIDEO,
-                                            sourceTool = "public_link",
-                                            sizeBytes = file.length(),
-                                            isInVault = true,
-                                        ),
-                                    )
+                                    try {
+                                        container.database.mediaDao().upsert(
+                                            MediaItemEntity(
+                                                title = file.nameWithoutExtension,
+                                                uriString = Uri.fromFile(encrypted).toString(),
+                                                filePath = encrypted.absolutePath,
+                                                mediaType = if (ext == "m4a") MediaType.AUDIO else MediaType.VIDEO,
+                                                sourceTool = "public_link",
+                                                sizeBytes = file.length(),
+                                                isInVault = true,
+                                            ),
+                                        )
+                                    } catch (t: Throwable) {
+                                        withContext(Dispatchers.IO) { encrypted.delete() }
+                                        throw t
+                                    }
                                     withContext(Dispatchers.IO) { file.delete() }
                                     output = null
                                     snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))

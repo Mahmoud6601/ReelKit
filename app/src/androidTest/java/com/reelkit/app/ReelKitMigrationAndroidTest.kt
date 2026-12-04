@@ -89,11 +89,16 @@ class ReelKitMigrationAndroidTest {
             val afterColDelete = room.mediaDao().observeRecent().first().first { it.id == 10L }
             assertNull(afterColDelete.collectionId)
 
-            // 5. Deleting media item cascades media_tag_cross_ref
+            // 5. Updating sticker pack via savePack (@Upsert) must NOT cascade-delete sticker_items
+            val existingPack = room.stickerDao().packSync("p1")!!
+            room.stickerDao().savePack(existingPack.copy(trayImageUri = "/tmp/tray_updated.png"))
+            assertEquals(1, room.stickerDao().itemsSync("p1").size)
+
+            // 6. Deleting media item cascades media_tag_cross_ref
             room.mediaDao().delete(10L)
             assertTrue(room.mediaDao().tagsFor(10L).first().isEmpty())
 
-            // 6. Deleting sticker pack cascades sticker_items
+            // 7. Deleting sticker pack cascades sticker_items
             room.openHelper.writableDatabase.execSQL("DELETE FROM sticker_packs WHERE identifier = 'p1'")
             assertTrue(room.stickerDao().itemsSync("p1").isEmpty())
         } finally {

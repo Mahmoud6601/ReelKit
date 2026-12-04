@@ -142,41 +142,11 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     suspend fun runWithVaultKey(block: suspend () -> Unit) {
-        try {
+        com.reelkit.app.vault.runWithVaultAuth(
+            context = context,
+            onBiometricStateChanged = { biometricInProgress = it },
+        ) {
             block()
-        } catch (_: UserNotAuthenticatedException) {
-            val hostActivity = activity ?: error(context.getString(R.string.vault_auth_required))
-            val authed = suspendCancellableCoroutine { cont ->
-                biometricInProgress = true
-                val prompt = BiometricPrompt(
-                    hostActivity,
-                    ContextCompat.getMainExecutor(context),
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            biometricInProgress = false
-                            if (cont.isActive) cont.resume(true)
-                        }
-
-                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                            biometricInProgress = false
-                            if (cont.isActive) cont.resume(false)
-                        }
-                    },
-                )
-                val infoBuilder = BiometricPrompt.PromptInfo.Builder()
-                    .setTitle(context.getString(R.string.vault))
-                    .setSubtitle(context.getString(R.string.vault_auth_required))
-                if (Build.VERSION.SDK_INT >= 30) {
-                    infoBuilder.setAllowedAuthenticators(
-                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
-                    )
-                } else {
-                    @Suppress("DEPRECATION")
-                    infoBuilder.setDeviceCredentialAllowed(true)
-                }
-                prompt.authenticate(infoBuilder.build())
-            }
-            if (authed) block() else error(context.getString(R.string.vault_auth_required))
         }
     }
 

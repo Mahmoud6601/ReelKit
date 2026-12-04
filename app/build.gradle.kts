@@ -47,6 +47,8 @@ android {
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")
             }
+        } else {
+            logger.warn("WARNING: keystore.properties is missing or incomplete — release builds will not be signed.")
         }
     }
 

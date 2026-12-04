@@ -5,7 +5,9 @@ import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.UserNotAuthenticatedException
+import android.util.Log
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -22,6 +24,9 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+class VaultKeyInvalidatedException(cause: Throwable? = null) :
+    java.security.GeneralSecurityException("Vault authentication key was permanently invalidated", cause)
 
 object VaultCrypto {
     private const val ALIAS = "reelkit_vault_master_key"
@@ -58,8 +63,12 @@ object VaultCrypto {
         return generator.generateKey()
     }
 
-    private fun authBoundMasterKey(): SecretKey {
-        existingKey(AUTH_ALIAS)?.let { return it }
+    private fun authBoundMasterKey(forceRecreate: Boolean = false): SecretKey {
+        if (forceRecreate) {
+            runCatching { keyStore().deleteEntry(AUTH_ALIAS) }
+        } else {
+            existingKey(AUTH_ALIAS)?.let { return it }
+        }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val builder = KeyGenParameterSpec.Builder(
             AUTH_ALIAS,
@@ -82,9 +91,19 @@ object VaultCrypto {
         return generator.generateKey()
     }
 
-    private fun masterKey(context: Context? = null): SecretKey {
+    private fun masterKeyForEncrypt(context: Context? = null): SecretKey {
         if (context != null && isDeviceSecure(context)) {
-            runCatching { return authBoundMasterKey() }
+            val auth = runCatching { authBoundMasterKey() }.getOrNull()
+            if (auth != null) {
+                return try {
+                    Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, auth)
+                    auth
+                } catch (_: KeyPermanentlyInvalidatedException) {
+                    runCatching { authBoundMasterKey(forceRecreate = true) }.getOrElse { legacyMasterKey() }
+                } catch (unauth: UserNotAuthenticatedException) {
+                    throw unauth
+                }
+            }
         }
         return legacyMasterKey()
     }
@@ -128,10 +147,10 @@ object VaultCrypto {
 
     fun isEncryptedString(value: String?): Boolean = value?.startsWith(ENC_STRING_PREFIX) == true
 
-    fun encrypt(input: File, output: File, context: Context? = null) = encrypt(input, output, masterKey(context))
+    fun encrypt(input: File, output: File, context: Context? = null) = encrypt(input, output, masterKeyForEncrypt(context))
 
     fun encrypt(input: InputStream, output: File, key: SecretKey? = null, context: Context? = null): Long {
-        val resolvedKey = key ?: masterKey(context)
+        val resolvedKey = key ?: masterKeyForEncrypt(context)
         var totalRead = 0L
         val counting = object : InputStream() {
             override fun read(): Int {
@@ -167,6 +186,12 @@ object VaultCrypto {
         }
     }
 
+    fun isKeyInvalidated(t: Throwable): Boolean =
+        t is VaultKeyInvalidatedException ||
+            t is KeyPermanentlyInvalidatedException ||
+            t.cause is KeyPermanentlyInvalidatedException ||
+            t.cause is VaultKeyInvalidatedException
+
     fun decrypt(input: File, output: File, context: Context? = null) {
         val deviceSecure = context != null && isDeviceSecure(context)
         val authKey = if (deviceSecure) runCatching { authBoundMasterKey() }.getOrNull() else existingKey(AUTH_ALIAS)
@@ -177,6 +202,7 @@ object VaultCrypto {
         }.ifEmpty { listOf(legacyMasterKey() to false) }
 
         var lastError: Throwable? = null
+        var invalidatedError: Throwable? = null
         for ((candidateKey, isAuthCandidate) in candidates) {
             try {
                 val wasV1 = decryptAndUpgradeV1(input, output, candidateKey)
@@ -190,9 +216,16 @@ object VaultCrypto {
             } catch (e: UserNotAuthenticatedException) {
                 throw e
             } catch (t: Throwable) {
+                if (isAuthCandidate && isKeyInvalidated(t)) {
+                    invalidatedError = t
+                    continue
+                }
                 lastError = t
                 if (!isAuthFailed(t)) throw t
             }
+        }
+        if (invalidatedError != null) {
+            throw VaultKeyInvalidatedException(invalidatedError)
         }
         throw lastError ?: AEADBadTagException("Unable to decrypt vault item")
     }
@@ -235,7 +268,8 @@ object VaultCrypto {
                 tmp.copyTo(targetEncrypted, overwrite = true)
                 tmp.delete()
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            runCatching { Log.w("VaultCrypto", "Vault background upgrade failed; keeping original encrypted file", t) }
             tmp.delete()
         }
     }

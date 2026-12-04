@@ -427,10 +427,12 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                     try {
                                         output.parentFile?.mkdirs()
                                         File(output.parentFile, ".nomedia").createNewFile()
-                                        VaultCrypto.encrypt(source, output, context)
+                                        com.reelkit.app.vault.runWithVaultAuth(context) {
+                                            withContext(Dispatchers.IO) { VaultCrypto.encrypt(source, output, context) }
+                                        }
                                         output
                                     } catch (t: Throwable) {
-                                        output.delete()
+                                        withContext(Dispatchers.IO) { output.delete() }
                                         throw t
                                     } finally {
                                         tempSource?.delete()

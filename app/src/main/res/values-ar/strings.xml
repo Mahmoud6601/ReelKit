@@ -311,4 +311,5 @@
     <string name="skip_item">تخطي العنصر</string>
     <string name="player_error">تعذر تشغيل ملف الوسائط هذا.</string>
     <string name="collection_options">خيارات المجموعة</string>
+    <string name="vault_key_invalidated">تم تغيير قفل شاشة الجهاز أو إزالته مما أبطل مفتاح الخزنة المرتبط بالمصادقة نهائيًا. أعد ضبط الخزنة للبدء من جديد.</string>
 </resources>

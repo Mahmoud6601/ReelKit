@@ -32,10 +32,41 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.reelkit.app.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+private object SnifferHeadProbe {
+    val client = OkHttpClient.Builder()
+        .connectTimeout(1500, TimeUnit.MILLISECONDS)
+        .readTimeout(1500, TimeUnit.MILLISECONDS)
+        .callTimeout(2000, TimeUnit.MILLISECONDS)
+        .followRedirects(true)
+        .dns(ValidatedPublicDns)
+        .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
+        .build()
+
+    fun fetchMeta(url: String): Pair<String?, Long?> {
+        return runCatching {
+            val req = Request.Builder().url(url).head()
+                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/123 Mobile Safari/537.36")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val ct = resp.header("Content-Type")
+                val len = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L }
+                ct to len
+            }
+        }.getOrDefault(null to null)
+    }
+}
 
 object SnifferCandidatePicker {
     private val adMarkers = listOf(
@@ -95,6 +126,7 @@ fun WebViewSnifferDialog(
     val context = LocalContext.current
     val captured = remember(url) { AtomicBoolean(false) }
     val candidates = remember(url) { mutableListOf<SnifferCandidatePicker.MediaCandidate>() }
+    val dnsCache = remember(url) { ConcurrentHashMap<String, Pair<Boolean, Long>>() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var windowScheduled by remember(url) { mutableStateOf(false) }
     var blockedError by remember(url) {
@@ -181,7 +213,19 @@ fun WebViewSnifferDialog(
                                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                 }
                                 val host = runCatching { URI(status.url).host }.getOrNull()
-                                val dnsAllowed = host != null && runCatching { PlatformPolicyGuard.validateHostDns(host) }.isSuccess
+                                val nowMs = System.currentTimeMillis()
+                                val dnsAllowed = if (host == null) {
+                                    false
+                                } else {
+                                    val cached = if (request?.isForMainFrame == true) null else dnsCache[host]
+                                    if (cached != null && nowMs - cached.second < 60_000L) {
+                                        cached.first
+                                    } else {
+                                        runCatching { PlatformPolicyGuard.validateHostDns(host) }.isSuccess.also { ok ->
+                                            dnsCache[host] = ok to nowMs
+                                        }
+                                    }
+                                }
                                 if (!dnsAllowed) {
                                     if (request?.isForMainFrame == true) {
                                         post { blockedError = context.getString(R.string.webview_url_blocked) }
@@ -190,17 +234,35 @@ fun WebViewSnifferDialog(
                                 }
                                 val accept = request?.requestHeaders?.get("Accept")
                                 if (!captured.get() && SnifferCandidatePicker.isMediaCandidate(candidate, accept)) {
-                                    val sizeNow = synchronized(candidates) {
+                                    val shouldProbe = synchronized(candidates) {
                                         if (candidates.none { it.url == candidate }) {
                                             candidates.add(SnifferCandidatePicker.MediaCandidate(candidate, accept))
-                                        }
-                                        candidates.size
+                                            true
+                                        } else false
                                     }
-                                    if (sizeNow >= 3) {
-                                        mainHandler.post { commitBestCandidate() }
-                                    } else if (!windowScheduled) {
-                                        windowScheduled = true
-                                        mainHandler.postDelayed({ commitBestCandidate() }, 2_000L)
+                                    if (shouldProbe) {
+                                        CoroutineScope(Dispatchers.IO).launch {
+                                            val (headType, headLength) = SnifferHeadProbe.fetchMeta(candidate)
+                                            if (headType != null || headLength != null) {
+                                                synchronized(candidates) {
+                                                    val idx = candidates.indexOfFirst { it.url == candidate }
+                                                    if (idx >= 0) {
+                                                        val prev = candidates[idx]
+                                                        candidates[idx] = prev.copy(
+                                                            contentType = headType ?: prev.contentType,
+                                                            contentLength = headLength ?: prev.contentLength,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        val sizeNow = synchronized(candidates) { candidates.size }
+                                        if (sizeNow >= 3) {
+                                            mainHandler.postDelayed({ commitBestCandidate() }, 500L)
+                                        } else if (!windowScheduled) {
+                                            windowScheduled = true
+                                            mainHandler.postDelayed({ commitBestCandidate() }, 2_000L)
+                                        }
                                     }
                                 }
                                 return super.shouldInterceptRequest(view, request)

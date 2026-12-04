@@ -85,4 +85,19 @@ class PlatformPolicyGuardTest {
             PlatformPolicyGuard.validateHostDns("127.0.0.1")
         }
     }
+
+    @Test fun allowsLegitHostsStartingWithFcOrFdWhileBlockingIpv6Ula() {
+        listOf(
+            "https://fcm.googleapis.com/media/clip.mp4",
+            "https://fdroid.org/repo/demo.mp4",
+        ).forEach { url ->
+            assertTrue(url, PlatformPolicyGuard.check(url) is LinkCheckResult.Allowed)
+        }
+        listOf(
+            "https://[fc00::1]/a.mp4",
+            "https://[fd12:3456::1]/a.mp4",
+        ).forEach { url ->
+            assertEquals(url, LinkCheckResult.Invalid, PlatformPolicyGuard.check(url))
+        }
+    }
 }

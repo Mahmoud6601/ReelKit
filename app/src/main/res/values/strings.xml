@@ -303,4 +303,5 @@
     <string name="skip_item">Skip item</string>
     <string name="player_error">Unable to play this media file.</string>
     <string name="collection_options">Collection options</string>
+    <string name="vault_key_invalidated">Device lock screen changed or was removed, permanently invalidating older biometric-locked Vault keys. Reset Vault to start fresh.</string>
 </resources>

@@ -117,6 +117,7 @@ class VaultCryptoTest {
         data.flush()
         val fullV1 = v1Out.toByteArray()
 
+        // V1 lacks an isLast finality marker on chunk boundaries; inside-chunk & 0-chunk truncations fail here.
         // Truncated inside second chunk must fail with AEADBadTagException.
         val truncatedV1 = fullV1.copyOf(fullV1.size - 10)
         assertThrows(AEADBadTagException::class.java) { decrypt(truncatedV1) }

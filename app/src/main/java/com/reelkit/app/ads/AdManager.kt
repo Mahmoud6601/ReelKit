@@ -276,23 +276,51 @@ object AdManager {
         }
         preloadedInterstitial = null
         suspendCancellableCoroutine { continuation ->
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            var showed = false
+            val watchdog = Runnable {
+                if (!showed && continuation.isActive) {
+                    Log.w(TAG, "Interstitial show timed out before callback; continuing action")
+                    preloadInterstitial(activity)
+                    continuation.resume(false)
+                }
+            }
+            val lifecycleOwner = activity as? androidx.lifecycle.LifecycleOwner
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_DESTROY && continuation.isActive) {
+                    handler.removeCallbacks(watchdog)
+                    continuation.resume(false)
+                }
+            }
+            lifecycleOwner?.lifecycle?.addObserver(observer)
             ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                 override fun onAdShowedFullScreenContent() {
+                    showed = true
+                    handler.removeCallbacks(watchdog)
                     sessionShownCount++
                     CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(now) }
                 }
 
                 override fun onAdDismissedFullScreenContent() {
+                    handler.removeCallbacks(watchdog)
+                    lifecycleOwner?.lifecycle?.removeObserver(observer)
                     preloadInterstitial(activity)
                     if (continuation.isActive) continuation.resume(true)
                 }
 
                 override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                    handler.removeCallbacks(watchdog)
+                    lifecycleOwner?.lifecycle?.removeObserver(observer)
                     preloadInterstitial(activity)
                     if (continuation.isActive) continuation.resume(false)
                 }
             }
-            continuation.invokeOnCancellation { ad.fullScreenContentCallback = null }
+            continuation.invokeOnCancellation {
+                handler.removeCallbacks(watchdog)
+                lifecycleOwner?.lifecycle?.removeObserver(observer)
+                ad.fullScreenContentCallback = null
+            }
+            handler.postDelayed(watchdog, 5_000L)
             ad.show(activity)
         }
     }

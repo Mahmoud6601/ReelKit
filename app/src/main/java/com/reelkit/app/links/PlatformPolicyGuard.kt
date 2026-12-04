@@ -131,8 +131,9 @@ object PlatformPolicyGuard {
         parseEncodedIpv4(h)?.let { octets ->
             return isDisallowedIpv4Octets(octets)
         }
-        if (h == "::1" || h == "::" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") ||
-            h.startsWith("::ffff:") || h.startsWith("0:0:0:0:0:ffff:")
+        val isIpv6 = h.contains(':')
+        if (h == "::1" || h == "::" || (isIpv6 && (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") ||
+                h.startsWith("::ffff:") || h.startsWith("0:0:0:0:0:ffff:")))
         ) {
             return true
         }

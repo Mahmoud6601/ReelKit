@@ -53,6 +53,14 @@ class G4LinksAndStickersTest {
         assertFalse(MediaMagicValidator.isRecognizableMedia(jsonHeader, "video/mp4"))
         assertTrue(MediaMagicValidator.isRecognizableMedia(byteArrayOf(1, 2, 3, 4, 5, 6), "video/mp4"))
         assertFalse(MediaMagicValidator.isRecognizableMedia(byteArrayOf(1, 2, 3, 4, 5, 6), "text/plain"))
+        assertFalse(MediaMagicValidator.isRecognizableMedia("GET / HTTP/1.1\r\nHost: x".toByteArray(), "application/octet-stream"))
+        assertFalse(MediaMagicValidator.isRecognizableMedia("Gateway Timeout".toByteArray(), "application/octet-stream"))
+
+        val tsValid = ByteArray(192).apply {
+            this[0] = 0x47
+            this[188] = 0x47
+        }
+        assertTrue(MediaMagicValidator.isRecognizableMedia(tsValid, "video/mp2t"))
     }
 
     @Test
