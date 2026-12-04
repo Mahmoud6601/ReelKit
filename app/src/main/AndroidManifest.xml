@@ -37,6 +37,8 @@
             <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="text/plain" /></intent-filter>
             <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="video/*" /></intent-filter>
             <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="audio/*" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND_MULTIPLE" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="video/*" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND_MULTIPLE" /><category android:name="android.intent.category.DEFAULT" /><data android:mimeType="audio/*" /></intent-filter>
         </activity>
         <service android:name=".service.MediaProcessingService" android:exported="false" android:foregroundServiceType="mediaProcessing|dataSync" />
         <provider android:name=".provider.WhatsAppStickerContentProvider" android:authorities="${applicationId}.stickercontentprovider" android:exported="true" android:readPermission="com.whatsapp.sticker.READ" />

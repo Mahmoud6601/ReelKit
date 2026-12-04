@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,11 +19,13 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +47,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.reelkit.app.R
@@ -70,14 +75,44 @@ fun VideoPlayerCard(
     var playing by remember(uri) { mutableStateOf(false) }
     var position by remember(uri) { mutableLongStateOf(0L) }
     var duration by remember(uri) { mutableLongStateOf(0L) }
+    var isBuffering by remember(uri) { mutableStateOf(false) }
+    var playbackError by remember(uri) { mutableStateOf<String?>(null) }
+    var isDragging by remember(uri) { mutableStateOf(false) }
+    var dragPosition by remember(uri) { mutableLongStateOf(0L) }
 
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, player) {
+        val listener = object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    playbackError = null
+                    duration = player.duration.coerceAtLeast(0L)
+                    if (!isDragging) position = player.currentPosition.coerceAtLeast(0L)
+                } else if (playbackState == Player.STATE_ENDED) {
+                    playing = false
+                    position = duration
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+                if (!isDragging) position = player.currentPosition.coerceAtLeast(0L)
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                playing = false
+                playbackError = error.localizedMessage ?: context.getString(R.string.player_error)
+            }
+        }
+        player.addListener(listener)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) player.pause()
         }
         owner.lifecycle.addObserver(observer)
         onDispose {
+            player.removeListener(listener)
             owner.lifecycle.removeObserver(observer)
             player.release()
         }
@@ -91,23 +126,23 @@ fun VideoPlayerCard(
         }
     }
 
-    LaunchedEffect(player, endAtMs) {
-        while (true) {
-            playing = player.isPlaying
+    LaunchedEffect(player, playing, endAtMs) {
+        if (!playing) return@LaunchedEffect
+        while (playing) {
             val currentPos = player.currentPosition.coerceAtLeast(0L)
-            duration = player.duration.coerceAtLeast(0L)
-            if (playing) {
+            val currentDur = player.duration.coerceAtLeast(0L)
+            if (currentDur > 0L) duration = currentDur
+            if (!isDragging) {
                 position = currentPos
                 onPosition?.invoke(currentPos)
-            } else if (seekToMs == null) {
-                position = currentPos
             }
-            if (endAtMs != null && currentPos >= endAtMs && playing) {
+            if (endAtMs != null && currentPos >= endAtMs) {
                 player.pause()
                 seekToMs?.let {
                     player.seekTo(it)
                     position = it
                 }
+                break
             }
             delay(200)
         }
@@ -126,6 +161,7 @@ fun VideoPlayerCard(
                     .fillMaxWidth()
                     .height(206.dp)
                     .background(Color(0xFF0B0E16)),
+                contentAlignment = Alignment.Center,
             ) {
                 AndroidView(
                     factory = { viewContext ->
@@ -137,8 +173,30 @@ fun VideoPlayerCard(
                     update = { view ->
                         if (view.player !== player) view.player = player
                     },
-                    modifier = Modifier.fillMaxWidth().height(206.dp),
+                    modifier = Modifier.fillMaxSize(),
                 )
+                if (isBuffering && playbackError == null) {
+                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
+                }
+                playbackError?.let { err ->
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xCC0B0E16))
+                            .padding(16.dp),
+                    ) {
+                        Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = {
+                            playbackError = null
+                            player.prepare()
+                            player.play()
+                        }) {
+                            Text(stringResource(R.string.retry), color = Color.White)
+                        }
+                    }
+                }
             }
             Column(
                 modifier = Modifier
@@ -163,13 +221,19 @@ fun VideoPlayerCard(
                             tint = MaterialTheme.colorScheme.onPrimary,
                         )
                     }
+                    val shownPosition = if (isDragging) dragPosition else position
                     Slider(
-                        value = if (duration > 0) position.toFloat().coerceIn(0f, duration.toFloat()) else 0f,
+                        value = if (duration > 0) shownPosition.toFloat().coerceIn(0f, duration.toFloat()) else 0f,
                         onValueChange = {
-                            val target = it.toLong()
+                            isDragging = true
+                            dragPosition = it.toLong()
+                        },
+                        onValueChangeFinished = {
+                            val target = dragPosition.coerceIn(0L, duration.coerceAtLeast(0L))
                             position = target
                             player.seekTo(target)
                             onPosition?.invoke(target)
+                            isDragging = false
                         },
                         valueRange = 0f..(duration.coerceAtLeast(1)).toFloat(),
                         modifier = Modifier.weight(1f),
@@ -181,7 +245,7 @@ fun VideoPlayerCard(
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = "${clock(position)} / ${clock(duration)}",
+                            text = "${clock(shownPosition)} / ${clock(duration)}",
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

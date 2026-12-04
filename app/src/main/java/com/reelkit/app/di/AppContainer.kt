@@ -9,6 +9,7 @@ import com.reelkit.app.service.ProcessingJobManager
 class AppContainer(context: Context) {
     val preferences = UserPreferencesRepository(context)
     val database: ReelKitDatabase = Room.databaseBuilder(context, ReelKitDatabase::class.java, "reelkit.db")
+        .addMigrations(ReelKitDatabase.MIGRATION_1_2)
         .addCallback(object : androidx.room.RoomDatabase.Callback() {
             override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                 super.onCreate(db)

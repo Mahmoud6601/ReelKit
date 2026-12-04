@@ -3,7 +3,9 @@ package com.reelkit.app.ui.navigation
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -29,11 +31,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -65,58 +70,87 @@ fun ReelKitApp(
     sharedIntent: Intent?,
     onSharedIntentHandled: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
-    var chooserUriString by rememberSaveable { mutableStateOf<String?>(null) }
-    val chooserUri = chooserUriString?.toUri()
+    var sharedQueue by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val chooserUri = sharedQueue.firstOrNull()?.toUri()
     val tabs = listOf(
         Triple(ReelKitRoute.Home, R.string.home, Icons.Rounded.Home),
         Triple(ReelKitRoute.Tools, R.string.tools, Icons.Rounded.Build),
         Triple(ReelKitRoute.Library, R.string.library, Icons.Rounded.VideoLibrary),
         Triple(ReelKitRoute.Vault, R.string.vault, Icons.Rounded.Lock),
     )
+    val tabPaths = remember { setOf(ReelKitRoute.Home.path, ReelKitRoute.Tools.path, ReelKitRoute.Library.path, ReelKitRoute.Vault.path) }
 
     fun openUriTool(route: String, uri: Uri) {
         nav.navigate("$route?initialUri=${Uri.encode(uri.toString())}")
     }
 
     fun navigateToTab(route: ReelKitRoute) {
-        if (route == ReelKitRoute.Home) {
-            if (!nav.popBackStack(ReelKitRoute.Home.path, inclusive = false)) {
-                nav.navigate(ReelKitRoute.Home.path) {
-                    popUpTo(0)
-                    launchSingleTop = true
-                }
+        val currentBase = nav.currentDestination?.route?.substringBefore('?')
+        if (currentBase == route.path) return
+        while (nav.currentDestination?.route?.substringBefore('?') !in tabPaths && nav.popBackStack()) {
+            // Unwind transient tool/settings routes cleanly back to their host tab.
+        }
+        if (nav.currentDestination?.route?.substringBefore('?') == route.path) return
+        nav.navigate(route.path) {
+            popUpTo(nav.graph.findStartDestination().id) {
+                inclusive = false
+                saveState = true
             }
-        } else {
-            nav.navigate(route.path) {
-                popUpTo(ReelKitRoute.Home.path) { inclusive = false }
-                launchSingleTop = true
-            }
+            launchSingleTop = true
+            restoreState = true
         }
     }
 
     LaunchedEffect(sharedIntent) {
         val intent = sharedIntent ?: return@LaunchedEffect
+        fun takePersistable(u: Uri) {
+            if ((intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }
+        }
         val uri = (
             if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             ) ?: intent.data
+        var consumed = false
         when {
             intent.action == Intent.ACTION_SEND && intent.type == "text/plain" -> {
-                val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_TEXT), intent.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString(" ")
-                nav.navigate("${ReelKitRoute.LinkSaver.path}?initialUrl=${Uri.encode(text)}") { launchSingleTop = true }
+                val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_TEXT), intent.getStringExtra(Intent.EXTRA_SUBJECT))
+                    .joinToString(" ")
+                    .trim()
+                if (text.isNotEmpty()) {
+                    nav.navigate("${ReelKitRoute.LinkSaver.path}?initialUrl=${Uri.encode(text)}") { launchSingleTop = true }
+                    consumed = true
+                }
             }
-            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> chooserUriString = uri.toString()
-            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("audio/") == true && uri != null -> openUriTool(ReelKitRoute.VoiceTools.path, uri)
+            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> {
+                takePersistable(uri)
+                sharedQueue = listOf(uri.toString())
+                consumed = true
+            }
+            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("audio/") == true && uri != null -> {
+                takePersistable(uri)
+                openUriTool(ReelKitRoute.VoiceTools.path, uri)
+                consumed = true
+            }
             intent.action == Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-                uris?.firstOrNull()?.let { chooserUriString = it.toString() }
+                val list = uris.orEmpty()
+                if (list.isNotEmpty()) {
+                    list.forEach(::takePersistable)
+                    sharedQueue = list.map(Uri::toString)
+                    consumed = true
+                }
             }
         }
-        onSharedIntentHandled()
+        if (consumed) onSharedIntentHandled()
     }
 
     Scaffold(
@@ -195,9 +229,21 @@ fun ReelKitApp(
     }
 
     chooserUri?.let { uri ->
-        ModalBottomSheet(onDismissRequest = { chooserUriString = null }) {
-            Column(Modifier.fillMaxWidth().padding(20.dp)) {
+        ModalBottomSheet(onDismissRequest = { sharedQueue = emptyList() }) {
+            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.choose_reelkit_tool), style = MaterialTheme.typography.titleLarge)
+                if (sharedQueue.size > 1) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            stringResource(R.string.shared_queue_count, sharedQueue.size),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { sharedQueue = sharedQueue.drop(1) }) {
+                            Text(stringResource(R.string.skip_item))
+                        }
+                    }
+                }
                 LazyColumn {
                     listOf(
                         ReelKitRoute.StatusSplitter,
@@ -220,7 +266,7 @@ fun ReelKitApp(
                                 ReelKitRoute.StickerMaker -> R.string.sticker_maker
                                 else -> R.string.vault
                             }
-                            TextButton(onClick = { chooserUriString = null; openUriTool(r.path, uri) }) {
+                            TextButton(onClick = { sharedQueue = sharedQueue.drop(1); openUriTool(r.path, uri) }) {
                                 Text(stringResource(label))
                             }
                         }

@@ -3,7 +3,9 @@ package com.reelkit.app.ads
 import android.app.Activity
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.util.Log
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
@@ -13,7 +15,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +44,7 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.reelkit.app.ReelKitApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -50,10 +55,45 @@ import kotlin.coroutines.resume
 fun AdBannerSlot(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val online = remember(context) { AdManager.isOnline(context) }
+    var online by remember(context) { mutableStateOf(AdManager.isOnline(context)) }
     val canRequestAds by ConsentManager.canRequestAds.collectAsStateWithLifecycle()
-    var adFailed by remember { mutableStateOf(false) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var bannerVisible by remember { mutableStateOf(false) }
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
+
+    DisposableEffect(context) {
+        val cm = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                online = true
+                if (!bannerVisible) {
+                    failedAttempts = 0
+                    adViewRef?.post { adViewRef?.loadAd(AdRequest.Builder().build()) }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                online = AdManager.isOnline(context)
+            }
+        }
+        val req = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
+        runCatching { cm?.registerNetworkCallback(req, callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
+
+    LaunchedEffect(failedAttempts, online, canRequestAds) {
+        if (online && canRequestAds && !bannerVisible && failedAttempts in 1..3) {
+            val backoffMs = when (failedAttempts) {
+                1 -> 5_000L
+                2 -> 15_000L
+                else -> 30_000L
+            }
+            delay(backoffMs)
+            if (AdManager.isOnline(context)) {
+                adViewRef?.loadAd(AdRequest.Builder().build())
+            }
+        }
+    }
 
     DisposableEffect(owner, adViewRef) {
         val observer = LifecycleEventObserver { _, event ->
@@ -67,7 +107,7 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    if (online && canRequestAds && !adFailed) {
+    if (online && canRequestAds) {
         BoxWithConstraints(
             modifier = modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
@@ -79,7 +119,7 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = adaptiveSize.height.dp),
+                    .heightIn(min = if (bannerVisible) adaptiveSize.height.dp else 0.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 AndroidView(
@@ -95,13 +135,15 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
                             )
                             adListener = object : AdListener() {
                                 override fun onAdLoaded() {
-                                    adFailed = false
+                                    failedAttempts = 0
+                                    bannerVisible = true
                                     Log.d("ReelKitAds", "Banner loaded (${adaptiveSize.width}x${adaptiveSize.height})")
                                 }
 
                                 override fun onAdFailedToLoad(error: LoadAdError) {
-                                    adFailed = true
-                                    Log.w("ReelKitAds", "Banner failed: ${error.message}")
+                                    bannerVisible = false
+                                    failedAttempts++
+                                    Log.w("ReelKitAds", "Banner failed (#$failedAttempts): ${error.message}")
                                 }
                             }
                             adViewRef = this
@@ -120,6 +162,10 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
 
 object AdManager {
     private const val TAG = "ReelKitAds"
+    const val MAX_INTERSTITIALS_PER_SESSION = 3
+    const val FIRST_LAUNCH_GRACE_MS = 60_000L
+    internal val sessionStartMs: Long = System.currentTimeMillis()
+    @Volatile internal var sessionShownCount: Int = 0
     @Volatile private var preloadedInterstitial: InterstitialAd? = null
     @Volatile private var loadingInterstitial = false
     @Volatile private var preloadedRewarded: RewardedAd? = null
@@ -131,7 +177,16 @@ object AdManager {
         cooldownMs: Long = AdConfig.INTERSTITIAL_COOLDOWN_MS,
         hasLoadedAd: Boolean,
         isOnline: Boolean,
-    ): Boolean = isOnline && hasLoadedAd && (lastShownMs <= 0L || nowMs - lastShownMs >= cooldownMs)
+        sessionShownCount: Int = 0,
+        maxPerSession: Int = MAX_INTERSTITIALS_PER_SESSION,
+        sessionStartMs: Long = Long.MIN_VALUE,
+        gracePeriodMs: Long = FIRST_LAUNCH_GRACE_MS,
+    ): Boolean {
+        if (!isOnline || !hasLoadedAd) return false
+        if (sessionShownCount >= maxPerSession) return false
+        if (sessionStartMs != Long.MIN_VALUE && nowMs - sessionStartMs < gracePeriodMs) return false
+        return lastShownMs <= 0L || nowMs - lastShownMs >= cooldownMs
+    }
 
     fun isOnline(context: Context): Boolean {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
@@ -204,7 +259,18 @@ object AdManager {
         val now = System.currentTimeMillis()
         val lastShown = app.container.preferences.preferences.first().lastInterstitialTimestampMs
         val ad = preloadedInterstitial
-        if (ad == null || !shouldShowInterstitial(now, lastShown, AdConfig.INTERSTITIAL_COOLDOWN_MS, hasLoadedAd = true, isOnline = online)) {
+        if (ad == null || !shouldShowInterstitial(
+                nowMs = now,
+                lastShownMs = lastShown,
+                cooldownMs = AdConfig.INTERSTITIAL_COOLDOWN_MS,
+                hasLoadedAd = true,
+                isOnline = online,
+                sessionShownCount = sessionShownCount,
+                maxPerSession = MAX_INTERSTITIALS_PER_SESSION,
+                sessionStartMs = sessionStartMs,
+                gracePeriodMs = FIRST_LAUNCH_GRACE_MS,
+            )
+        ) {
             if (ad == null) preloadInterstitial(activity)
             return@withContext false
         }
@@ -212,6 +278,7 @@ object AdManager {
         suspendCancellableCoroutine { continuation ->
             ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                 override fun onAdShowedFullScreenContent() {
+                    sessionShownCount++
                     CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(now) }
                 }
 

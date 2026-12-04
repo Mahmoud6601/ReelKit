@@ -26,13 +26,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -45,11 +54,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,7 +69,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.reelkit.app.R
 import com.reelkit.app.ads.AdBannerSlot
@@ -80,13 +95,62 @@ import com.reelkit.app.ui.components.rememberVideoImageLoader
 import com.reelkit.app.ui.components.shareMimeForType
 import com.reelkit.app.vault.VaultCrypto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-class LibraryViewModel(private val container: AppContainer) {
-    fun media(query: String, collection: Long?, type: MediaType?, tag: String?) =
-        container.database.mediaDao().filtered(com.reelkit.app.data.db.escapeLikeQuery(query), collection, type, tag)
+data class LibraryUiState(
+    val isLoading: Boolean = true,
+    val items: List<MediaItemEntity> = emptyList(),
+)
+
+private data class LibraryFilters(
+    val query: String,
+    val collection: Long?,
+    val type: MediaType?,
+    val tag: String?,
+)
+
+@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+class LibraryViewModel(private val container: AppContainer) : ViewModel() {
+    private val queryFlow = MutableStateFlow("")
+    private val collectionFlow = MutableStateFlow<Long?>(null)
+    private val typeFlow = MutableStateFlow<MediaType?>(null)
+    private val tagFlow = MutableStateFlow<String?>(null)
+
+    val uiState: StateFlow<LibraryUiState> = combine(
+        queryFlow.debounce(300L),
+        collectionFlow,
+        typeFlow,
+        tagFlow,
+    ) { q, c, t, tg ->
+        LibraryFilters(com.reelkit.app.data.db.escapeLikeQuery(q), c, t, tg)
+    }.flatMapLatest { f ->
+        container.database.mediaDao().filtered(f.query, f.collection, f.type, f.tag)
+            .map { LibraryUiState(isLoading = false, items = it) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), LibraryUiState(isLoading = true))
+
+    fun setFilters(query: String, collection: Long?, type: MediaType?, tag: String?) {
+        queryFlow.value = query
+        collectionFlow.value = collection
+        typeFlow.value = type
+        tagFlow.value = tag
+    }
+
+    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = LibraryViewModel(container) as T
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -94,20 +158,27 @@ class LibraryViewModel(private val container: AppContainer) {
 fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = { _, _ -> }) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val vm = remember(container) { LibraryViewModel(container) }
+    val vm: LibraryViewModel = viewModel(factory = LibraryViewModel.Factory(container))
     val imageLoader = rememberVideoImageLoader()
     val snackbarHostState = remember { SnackbarHostState() }
-    var query by remember { mutableStateOf("") }
-    var collection by remember { mutableStateOf<Long?>(null) }
-    var type by remember { mutableStateOf<MediaType?>(null) }
-    var tag by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var collection by rememberSaveable { mutableStateOf<Long?>(null) }
+    var typeName by rememberSaveable { mutableStateOf<String?>(null) }
+    val type = typeName?.let { runCatching { MediaType.valueOf(it) }.getOrNull() }
+    var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteOriginal by remember { mutableStateOf<Uri?>(null) }
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { deleteOriginal = null }
     var selected by remember { mutableStateOf<MediaItemEntity?>(null) }
     var collectionDialog by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<CollectionEntity?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    val items by remember(query, collection, type, tag) { vm.media(query, collection, type, tag) }.collectAsStateWithLifecycle(emptyList())
+
+    LaunchedEffect(query, collection, type, tag) {
+        vm.setFilters(query, collection, type, tag)
+    }
+
+    val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val items = uiState.items
     val collections by container.database.collectionDao().observeAll().collectAsStateWithLifecycle(emptyList())
     val tags by container.database.tagDao().observeAll().collectAsStateWithLifecycle(emptyList())
 
@@ -124,10 +195,10 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                 shape = RoundedCornerShape(18.dp),
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { StudioChoiceChip(type == null, { type = null }, stringResource(R.string.filter_all)) }
+                item { StudioChoiceChip(type == null, { typeName = null }, stringResource(R.string.filter_all)) }
                 MediaType.entries.forEach { t ->
                     item {
-                        StudioChoiceChip(type == t, { type = t }, localizedMediaType(t))
+                        StudioChoiceChip(type == t, { typeName = t.name }, localizedMediaType(t))
                     }
                 }
             }
@@ -141,7 +212,9 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                             localizedCollectionName(c),
                         )
                         if (!c.isSystem) {
-                            IconButton(onClick = { editTarget = c; collectionDialog = true }) { Text("⋮") }
+                            IconButton(onClick = { editTarget = c; collectionDialog = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.collection_options))
+                            }
                         }
                     }
                 }
@@ -160,7 +233,11 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                 }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (items.isEmpty()) {
+            if (uiState.isLoading) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (items.isEmpty()) {
                 Text(stringResource(R.string.empty_library), modifier = Modifier.weight(1f).wrapContentSize())
             } else {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -180,7 +257,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                Text("›")
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
                             }
                         }
                     }
@@ -459,10 +536,20 @@ private fun CollectionEditorDialog(
                         )
                     }
                 }
-                val iconGlyphs = listOf("▣", "♥", "▶", "♫", "★")
+                val iconVectors = listOf(
+                    Icons.Rounded.Folder,
+                    Icons.Rounded.Favorite,
+                    Icons.Rounded.Movie,
+                    Icons.Rounded.MusicNote,
+                    Icons.Rounded.Star,
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(iconGlyphs.size) { index ->
-                        StudioChoiceChip(iconIndex == index, { iconIndex = index }, iconGlyphs[index])
+                    items(iconVectors.size) { index ->
+                        FilterChip(
+                            selected = iconIndex == index,
+                            onClick = { iconIndex = index },
+                            label = { Icon(iconVectors[index], contentDescription = icons[index]) },
+                        )
                     }
                 }
                 if (existing != null) TextButton(onClick = { onDelete(existing) }) { Text(stringResource(R.string.delete_collection)) }

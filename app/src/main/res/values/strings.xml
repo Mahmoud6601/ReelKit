@@ -299,4 +299,8 @@
     <string name="vault_auth_required">Unlock your device to access the Vault key</string>
     <string name="saved_partial_error">Saved %1$d of %2$d items before an error occurred.</string>
     <string name="webview_url_blocked">This page URL was blocked for security reasons.</string>
+    <string name="shared_queue_count">%1$d items remaining in queue</string>
+    <string name="skip_item">Skip item</string>
+    <string name="player_error">Unable to play this media file.</string>
+    <string name="collection_options">Collection options</string>
 </resources>

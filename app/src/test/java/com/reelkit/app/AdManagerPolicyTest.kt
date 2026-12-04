@@ -17,6 +17,42 @@ class AdManagerPolicyTest {
         assertTrue(AdManager.shouldShowInterstitial(nowMs = last + cooldown, lastShownMs = last, cooldownMs = cooldown, hasLoadedAd = true, isOnline = true))
     }
 
+    @Test fun interstitialEnforcesSessionCapAndFirstLaunchGracePeriod() {
+        val cooldown = AdConfig.INTERSTITIAL_COOLDOWN_MS
+        val start = 1_000_000L
+        assertFalse(
+            AdManager.shouldShowInterstitial(
+                nowMs = start + AdManager.FIRST_LAUNCH_GRACE_MS - 1L,
+                lastShownMs = 0L,
+                cooldownMs = cooldown,
+                hasLoadedAd = true,
+                isOnline = true,
+                sessionStartMs = start,
+            ),
+        )
+        assertTrue(
+            AdManager.shouldShowInterstitial(
+                nowMs = start + AdManager.FIRST_LAUNCH_GRACE_MS,
+                lastShownMs = 0L,
+                cooldownMs = cooldown,
+                hasLoadedAd = true,
+                isOnline = true,
+                sessionStartMs = start,
+            ),
+        )
+        assertFalse(
+            AdManager.shouldShowInterstitial(
+                nowMs = start + AdManager.FIRST_LAUNCH_GRACE_MS,
+                lastShownMs = 0L,
+                cooldownMs = cooldown,
+                hasLoadedAd = true,
+                isOnline = true,
+                sessionShownCount = AdManager.MAX_INTERSTITIALS_PER_SESSION,
+                sessionStartMs = start,
+            ),
+        )
+    }
+
     @Test fun debugBuildUsesGoogleTestAdUnits() {
         val testPrefix = "ca-app-pub-3940256099942544/"
         assertTrue(AdConfig.BANNER.startsWith(testPrefix))

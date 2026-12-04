@@ -72,7 +72,7 @@ class ReelKitEndToEndEnginesTest {
         assertTrue(silent.durationMs in 2_800..3_300)
     }
 
-    @Test fun statusSplitterCreatesTwoPlayableSegments() {
+    @Test fun statusSplitterCreatesTwoPlayableSegments() = engine {
         val ranges = StatusSplitPlanner.planSegments(6_000, 3_000)
         assertEquals(2, ranges.size)
         ranges.forEachIndexed { i, range ->

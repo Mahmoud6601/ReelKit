@@ -307,4 +307,8 @@
     <string name="vault_auth_required">افتح قفل الجهاز للوصول إلى مفتاح الخزنة</string>
     <string name="saved_partial_error">تم حفظ %1$d من أصل %2$d عناصر قبل حدوث خطأ.</string>
     <string name="webview_url_blocked">تم حظر رابط هذه الصفحة لأسباب أمنية.</string>
+    <string name="shared_queue_count">متبقي %1$d عناصر في قائمة الانتظار</string>
+    <string name="skip_item">تخطي العنصر</string>
+    <string name="player_error">تعذر تشغيل ملف الوسائط هذا.</string>
+    <string name="collection_options">خيارات المجموعة</string>
 </resources>
