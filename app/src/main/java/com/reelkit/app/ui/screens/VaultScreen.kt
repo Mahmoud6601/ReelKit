@@ -3,6 +3,7 @@ package com.reelkit.app.ui.screens
 import android.app.Activity
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.WindowManager
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -123,7 +126,9 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
     var opened by remember { mutableStateOf<File?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showSecuritySheet by remember { mutableStateOf(false) }
-    val prefs by container.preferences.preferences.collectAsStateWithLifecycle(UserPreferences())
+    var biometricInProgress by remember { mutableStateOf(false) }
+    val prefsState by container.preferences.preferences.collectAsStateWithLifecycle(initialValue = null as UserPreferences?)
+    val prefs = prefsState
     val media by container.database.mediaDao().observeVault().collectAsStateWithLifecycle(emptyList())
     var queuedImport by remember(initialUri) { mutableStateOf(initialUri) }
     var deleteOriginal by remember { mutableStateOf<Uri?>(null) }
@@ -134,7 +139,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             scope.launch {
                 runCatching {
                     importEncrypted(context, container, picked)
-                    if (picked.authority == MediaStore.AUTHORITY || picked.scheme == "file") {
+                    if (picked.authority == MediaStore.AUTHORITY || picked.scheme == "file" || DocumentsContract.isDocumentUri(context, picked)) {
                         deleteOriginal = picked
                     }
                     snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
@@ -150,20 +155,21 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
     }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) {
+            if (event == Lifecycle.Event.ON_PAUSE && !biometricInProgress) {
                 unlocked = false
                 opened = null
                 pin = ""
                 setupPin = null
                 stage = VaultAuthStage.PIN_ENTRY
-                File(context.cacheDir, "vault_play").deleteRecursively()
+                scope.launch(Dispatchers.IO) { File(context.cacheDir, "vault_play").deleteRecursively() }
             }
         }
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(prefs.vaultLockoutUntilMs) {
-        while (prefs.vaultLockoutUntilMs > System.currentTimeMillis()) {
+    val lockoutUntilMs = prefs?.vaultLockoutUntilMs ?: 0L
+    LaunchedEffect(lockoutUntilMs) {
+        while (lockoutUntilMs > System.currentTimeMillis()) {
             now = System.currentTimeMillis()
             delay(500)
         }
@@ -191,9 +197,14 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                         val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
                         deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                     } else {
-                        runCatching {
-                            if (uri.scheme == "file") uri.path?.let(::File)?.delete()
-                            else context.contentResolver.delete(uri, null, null)
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                when {
+                                    uri.scheme == "file" -> uri.path?.let(::File)?.delete()
+                                    DocumentsContract.isDocumentUri(context, uri) -> DocumentsContract.deleteDocument(context.contentResolver, uri)
+                                    else -> context.contentResolver.delete(uri, null, null)
+                                }
+                            }
                         }
                         deleteOriginal = null
                     }
@@ -284,7 +295,11 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                     }
                 } else null,
             )
-            if (!unlocked) {
+            if (prefs == null) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (!unlocked) {
                 val firstSetup = prefs.vaultPinHash == null
                 when (stage) {
                     VaultAuthStage.SETUP_RECOVERY -> {
@@ -337,50 +352,79 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                     }
 
                     VaultAuthStage.RECOVER_ANSWERS -> {
-                        SecurityQuestionsForm(
-                            title = stringResource(R.string.vault_recover_title),
-                            subtitle = stringResource(R.string.vault_recovery_setup_desc),
-                            buttonLabel = stringResource(R.string.vault_verify_answers),
-                            q1 = q1,
-                            q2 = q2,
-                            q3 = q3,
-                            onQ1Change = { q1 = it; error = null },
-                            onQ2Change = { q2 = it; error = null },
-                            onQ3Change = { q3 = it; error = null },
-                            error = error,
-                            onSubmit = {
-                                if (!prefs.hasRecoveryQuestions) return@SecurityQuestionsForm
-                                scope.launch {
-                                    val decoder = Base64.getDecoder()
-                                    val verified = withContext(Dispatchers.Default) {
-                                        PinSecurity.verifyAnswer(
-                                            q1,
-                                            decoder.decode(prefs.vaultQ1Salt),
-                                            decoder.decode(prefs.vaultQ1Hash),
-                                        ) && PinSecurity.verifyAnswer(
-                                            q2,
-                                            decoder.decode(prefs.vaultQ2Salt),
-                                            decoder.decode(prefs.vaultQ2Hash),
-                                        ) && PinSecurity.verifyAnswer(
-                                            q3,
-                                            decoder.decode(prefs.vaultQ3Salt),
-                                            decoder.decode(prefs.vaultQ3Hash),
-                                        )
-                                    }
-                                    if (verified) {
-                                        container.preferences.setVaultAttempts(0, 0)
-                                        q1 = ""; q2 = ""; q3 = ""; pin = ""; setupPin = null; error = null
-                                        stage = VaultAuthStage.RESET_PIN
-                                    } else {
-                                        error = context.getString(R.string.vault_recovery_wrong)
-                                    }
+                        val recoveryWait = (prefs.vaultLockoutUntilMs - now).coerceAtLeast(0L)
+                        if (recoveryWait > 0L) {
+                            Column(
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                val sec = ((recoveryWait + 999) / 1000).toInt()
+                                StudioCard {
+                                    Text(
+                                        text = pluralStringResource(R.plurals.vault_cooldown, sec, sec),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
                                 }
-                            },
-                            onCancel = {
-                                q1 = ""; q2 = ""; q3 = ""; error = null
-                                stage = VaultAuthStage.PIN_ENTRY
-                            },
-                        )
+                                Spacer(Modifier.height(12.dp))
+                                TextButton(onClick = { q1 = ""; q2 = ""; q3 = ""; error = null; stage = VaultAuthStage.PIN_ENTRY }) {
+                                    Text(stringResource(R.string.cancel))
+                                }
+                            }
+                        } else {
+                            SecurityQuestionsForm(
+                                title = stringResource(R.string.vault_recover_title),
+                                subtitle = stringResource(R.string.vault_recovery_setup_desc),
+                                buttonLabel = stringResource(R.string.vault_verify_answers),
+                                q1 = q1,
+                                q2 = q2,
+                                q3 = q3,
+                                onQ1Change = { q1 = it; error = null },
+                                onQ2Change = { q2 = it; error = null },
+                                onQ3Change = { q3 = it; error = null },
+                                error = error,
+                                onSubmit = {
+                                    if (!prefs.hasRecoveryQuestions) return@SecurityQuestionsForm
+                                    scope.launch {
+                                        val decoder = Base64.getDecoder()
+                                        val verified = runCatching {
+                                            withContext(Dispatchers.Default) {
+                                                PinSecurity.verifyAnswer(
+                                                    q1,
+                                                    decoder.decode(prefs.vaultQ1Salt),
+                                                    decoder.decode(prefs.vaultQ1Hash),
+                                                ) && PinSecurity.verifyAnswer(
+                                                    q2,
+                                                    decoder.decode(prefs.vaultQ2Salt),
+                                                    decoder.decode(prefs.vaultQ2Hash),
+                                                ) && PinSecurity.verifyAnswer(
+                                                    q3,
+                                                    decoder.decode(prefs.vaultQ3Salt),
+                                                    decoder.decode(prefs.vaultQ3Hash),
+                                                )
+                                            }
+                                        }.getOrDefault(false)
+                                        if (verified) {
+                                            container.preferences.setVaultAttempts(0, 0)
+                                            q1 = ""; q2 = ""; q3 = ""; pin = ""; setupPin = null; error = null
+                                            stage = VaultAuthStage.RESET_PIN
+                                        } else {
+                                            val attempts = prefs.vaultFailedAttempts + 1
+                                            container.preferences.setVaultAttempts(
+                                                if (attempts >= PinSecurity.MAX_ATTEMPTS) 0 else attempts,
+                                                if (attempts >= PinSecurity.MAX_ATTEMPTS) System.currentTimeMillis() + PinSecurity.LOCKOUT_MS else 0,
+                                            )
+                                            error = context.getString(R.string.vault_recovery_wrong)
+                                        }
+                                    }
+                                },
+                                onCancel = {
+                                    q1 = ""; q2 = ""; q3 = ""; error = null
+                                    stage = VaultAuthStage.PIN_ENTRY
+                                },
+                            )
+                        }
                     }
 
                     VaultAuthStage.PIN_ENTRY, VaultAuthStage.RESET_PIN -> {
@@ -449,9 +493,10 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                             }
                             val wait = if (stage == VaultAuthStage.RESET_PIN) 0L else (prefs.vaultLockoutUntilMs - now).coerceAtLeast(0)
                             if (wait > 0) {
+                                val sec = ((wait + 999) / 1000).toInt()
                                 StudioCard {
                                     Text(
-                                        text = stringResource(R.string.vault_cooldown, (wait + 999) / 1000),
+                                        text = pluralStringResource(R.plurals.vault_cooldown, sec, sec),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.error,
                                     )
@@ -520,9 +565,12 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                                     error = context.getString(R.string.vault_pin_mismatch)
                                                 }
                                             } else {
-                                                val salt = Base64.getDecoder().decode(prefs.vaultPinSalt)
-                                                val hash = Base64.getDecoder().decode(prefs.vaultPinHash)
-                                                val ok = withContext(Dispatchers.Default) { PinSecurity.verifyPin(pin, salt, hash) }
+                                                val ok = runCatching {
+                                                    val decoder = Base64.getDecoder()
+                                                    val salt = decoder.decode(prefs.vaultPinSalt)
+                                                    val hash = decoder.decode(prefs.vaultPinHash)
+                                                    withContext(Dispatchers.Default) { PinSecurity.verifyPin(pin, salt, hash) }
+                                                }.getOrDefault(false)
                                                 if (ok) {
                                                     container.preferences.setVaultAttempts(0, 0)
                                                     unlocked = true
@@ -570,14 +618,29 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                 ) {
                                     OutlinedButton(
                                         onClick = {
+                                            biometricInProgress = true
                                             val prompt = BiometricPrompt(
                                                 activity,
                                                 ContextCompat.getMainExecutor(context),
                                                 object : BiometricPrompt.AuthenticationCallback() {
                                                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                                        biometricInProgress = false
                                                         unlocked = true
                                                         error = null
                                                         scope.launch { container.preferences.setVaultAttempts(0, 0) }
+                                                    }
+
+                                                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                                                        biometricInProgress = false
+                                                        if (errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                                                            errorCode != BiometricPrompt.ERROR_USER_CANCELED
+                                                        ) {
+                                                            error = errString.toString()
+                                                        }
+                                                    }
+
+                                                    override fun onAuthenticationFailed() {
+                                                        biometricInProgress = false
                                                     }
                                                 },
                                             )
@@ -673,7 +736,8 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                                 ?: error(context.getString(R.string.read_media_failed))
                                             withContext(Dispatchers.IO) {
                                                 val fallbackExt = defaultExtensionFor(item.mediaType)
-                                                val decryptedName = encrypted.nameWithoutExtension.ifBlank { "restore_${item.id}.$fallbackExt" }
+                                                val rawName = encrypted.nameWithoutExtension.ifBlank { "restore_${item.id}.$fallbackExt" }
+                                                val decryptedName = rawName.replace(Regex("^\\d{10,}_"), "").ifBlank { "restore_${item.id}.$fallbackExt" }
                                                 val temp = File(context.cacheDir, "restore/$decryptedName").also { it.parentFile?.mkdirs() }
                                                 try {
                                                     VaultCrypto.decrypt(encrypted, temp)
@@ -876,16 +940,15 @@ private suspend fun importEncrypted(context: android.content.Context, container:
     val hasExt = name.contains('.') && name.substringAfterLast('.').length in 2..5
     val fileNameWithExt = if (hasExt) name else "$name.${defaultExtensionFor(mediaType)}"
     val safeName = fileNameWithExt.replace(Regex("[^A-Za-z0-9._-]"), "_")
-    val source = File(context.cacheDir, "vault_source_${System.currentTimeMillis()}_$safeName")
     var encrypted: File? = null
     try {
-        context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use { input.copyTo(it) } }
-            ?: error(context.getString(R.string.read_media_failed))
         encrypted = File(context.filesDir, "vault/${System.currentTimeMillis()}_$safeName.rkv").also {
             it.parentFile?.mkdirs()
             File(it.parentFile, ".nomedia").createNewFile()
         }
-        VaultCrypto.encrypt(source, encrypted)
+        val plainSize = context.contentResolver.openInputStream(uri)?.use { input ->
+            VaultCrypto.encrypt(input, encrypted)
+        } ?: error(context.getString(R.string.read_media_failed))
         container.database.mediaDao().upsert(
             MediaItemEntity(
                 title = name.substringBeforeLast('.', name),
@@ -893,14 +956,12 @@ private suspend fun importEncrypted(context: android.content.Context, container:
                 filePath = encrypted.absolutePath,
                 mediaType = mediaType,
                 sourceTool = "vault",
-                sizeBytes = source.length(),
+                sizeBytes = plainSize,
                 isInVault = true,
             ),
         )
     } catch (t: Throwable) {
         encrypted?.delete()
         throw t
-    } finally {
-        source.delete()
     }
 }

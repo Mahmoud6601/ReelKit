@@ -7,17 +7,27 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
 import android.os.ParcelFileDescriptor
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.flow.first
 import java.io.File
 import java.io.FileNotFoundException
 
 class WhatsAppStickerContentProvider : ContentProvider() {
     private fun packsDir() = File(context!!.filesDir, "stickers").canonicalFile
 
-    private fun pack(id: String): File? {
+    private fun packDir(id: String): File? {
         if (!id.matches(Regex("[A-Za-z0-9_-]{1,100}"))) return null
         return File(packsDir(), id).canonicalFile.takeIf { it.parentFile == packsDir() && it.isDirectory }
+    }
+
+    private fun enforceCallerAllowed() {
+        val ctx = context ?: throw SecurityException("Provider context unavailable")
+        val caller = callingPackage ?: return
+        val allowed = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            ctx.packageName,
+            "${ctx.packageName}.test",
+        )
+        if (caller !in allowed) throw SecurityException("Unauthorized sticker provider caller: $caller")
     }
 
     override fun onCreate() = true
@@ -29,6 +39,7 @@ class WhatsAppStickerContentProvider : ContentProvider() {
         selectionArgs: Array<out String>?,
         sortOrder: String?,
     ): Cursor {
+        enforceCallerAllowed()
         val db = (context!!.applicationContext as com.reelkit.app.ReelKitApplication).container.database
         val segment = uri.pathSegments.firstOrNull()
         val columns = when (segment) {
@@ -37,25 +48,25 @@ class WhatsAppStickerContentProvider : ContentProvider() {
             else -> emptyArray()
         }
         val cursor = MatrixCursor(columns)
-        val allPacks = runBlocking { db.stickerDao().packs().first() }
         if (segment == "metadata") {
             val requested = uri.pathSegments.getOrNull(1)
-            allPacks.filter { requested == null || it.identifier == requested }.forEach { p ->
-                val items = runBlocking { db.stickerDao().items(p.identifier).first() }
+            val packs = if (requested != null) listOfNotNull(db.stickerDao().packSync(requested)) else db.stickerDao().packsSync()
+            packs.forEach { p ->
+                val items = db.stickerDao().itemsSync(p.identifier)
                 val version = "${items.size}_${items.maxOfOrNull { it.id } ?: 0}"
                 val trayFileName = File(p.trayImageUri).name
                 cursor.addRow(
                     arrayOf<Any>(
                         p.identifier,
                         p.name,
-                        p.publisher,
+                        p.publisher.ifBlank { "ReelKit" },
                         trayFileName,
+                        "https://reelkit.app",
                         "",
-                        "",
-                        "",
-                        "",
-                        "",
-                        "",
+                        "support@reelkit.app",
+                        "https://reelkit.app",
+                        "https://reelkit.app/privacy",
+                        "https://reelkit.app/license",
                         version,
                         1,
                         1,
@@ -64,11 +75,11 @@ class WhatsAppStickerContentProvider : ContentProvider() {
             }
         } else if (segment == "stickers") {
             val requested = uri.pathSegments.getOrNull(1)
-            val packDir = requested?.let(::pack)
-            if (requested != null && packDir != null) {
-                runBlocking { db.stickerDao().items(requested).first() }.forEach { item ->
+            val dir = requested?.let(::packDir)
+            if (requested != null && dir != null) {
+                db.stickerDao().itemsSync(requested).forEach { item ->
                     val file = File(item.uriString).canonicalFile
-                    if (file.parentFile == packDir) {
+                    if (file.parentFile == dir) {
                         cursor.addRow(arrayOf<Any>(file.name, item.emoji, item.emoji))
                     }
                 }
@@ -87,11 +98,20 @@ class WhatsAppStickerContentProvider : ContentProvider() {
         AssetFileDescriptor(openFile(uri, mode), 0, -1)
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        enforceCallerAllowed()
         require(mode == "r") { "Read only" }
         require(uri.pathSegments.firstOrNull() == "stickers_asset" && uri.pathSegments.size == 3) { "Unknown sticker asset" }
-        val folder = pack(uri.pathSegments[1]) ?: throw FileNotFoundException("Pack not found")
+        val packId = uri.pathSegments[1]
+        val folder = packDir(packId) ?: throw FileNotFoundException("Pack not found")
         val name = uri.pathSegments[2]
         require(name.matches(Regex("[A-Za-z0-9_.-]{1,120}")) && name != "." && name != "..") { "Invalid file name" }
+        val db = (context!!.applicationContext as com.reelkit.app.ReelKitApplication).container.database
+        val packEntity = db.stickerDao().packSync(packId) ?: throw FileNotFoundException("Pack not registered")
+        val trayName = File(packEntity.trayImageUri).name
+        val registeredNames = db.stickerDao().itemsSync(packId).map { File(it.uriString).name }.toSet()
+        if (name != trayName && name !in registeredNames) {
+            throw FileNotFoundException("Asset not registered in pack")
+        }
         val file = File(folder, name).canonicalFile
         if (file.parentFile != folder || !file.isFile) throw FileNotFoundException("Sticker not found")
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)

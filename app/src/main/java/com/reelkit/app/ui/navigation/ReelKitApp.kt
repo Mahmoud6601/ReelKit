@@ -26,7 +26,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.core.net.toUri
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -66,7 +68,8 @@ fun ReelKitApp(
     val nav = rememberNavController()
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
-    var chooserUri by remember { mutableStateOf<Uri?>(null) }
+    var chooserUriString by rememberSaveable { mutableStateOf<String?>(null) }
+    val chooserUri = chooserUriString?.toUri()
     val tabs = listOf(
         Triple(ReelKitRoute.Home, R.string.home, Icons.Rounded.Home),
         Triple(ReelKitRoute.Tools, R.string.tools, Icons.Rounded.Build),
@@ -105,12 +108,12 @@ fun ReelKitApp(
                 val text = listOfNotNull(intent.getStringExtra(Intent.EXTRA_TEXT), intent.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString(" ")
                 nav.navigate("${ReelKitRoute.LinkSaver.path}?initialUrl=${Uri.encode(text)}") { launchSingleTop = true }
             }
-            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> chooserUri = uri
+            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> chooserUriString = uri.toString()
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("audio/") == true && uri != null -> openUriTool(ReelKitRoute.VoiceTools.path, uri)
             intent.action == Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
-                uris?.firstOrNull()?.let { chooserUri = it }
+                uris?.firstOrNull()?.let { chooserUriString = it.toString() }
             }
         }
         onSharedIntentHandled()
@@ -192,7 +195,7 @@ fun ReelKitApp(
     }
 
     chooserUri?.let { uri ->
-        ModalBottomSheet(onDismissRequest = { chooserUri = null }) {
+        ModalBottomSheet(onDismissRequest = { chooserUriString = null }) {
             Column(Modifier.fillMaxWidth().padding(20.dp)) {
                 Text(stringResource(R.string.choose_reelkit_tool), style = MaterialTheme.typography.titleLarge)
                 LazyColumn {
@@ -217,7 +220,7 @@ fun ReelKitApp(
                                 ReelKitRoute.StickerMaker -> R.string.sticker_maker
                                 else -> R.string.vault
                             }
-                            TextButton(onClick = { chooserUri = null; openUriTool(r.path, uri) }) {
+                            TextButton(onClick = { chooserUriString = null; openUriTool(r.path, uri) }) {
                                 Text(stringResource(label))
                             }
                         }

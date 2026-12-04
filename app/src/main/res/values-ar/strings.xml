@@ -16,7 +16,6 @@
     <string name="open_library">فتح المكتبة</string>
     <string name="split_status">تقسيم الحالة</string>
     <string name="compress_video">ضغط الفيديو</string>
-    <string name="save_link">حفظ رابط</string>
     <string name="make_sticker">إنشاء ملصق</string>
     <string name="status_saver">حافظ الحالات</string>
     <string name="video_reels">الفيديو والريلز</string>
@@ -88,11 +87,11 @@
     <string name="speed_value">السرعة: %1$.2fx</string>
     <string name="speed_option">%1$.2fx</string>
     <string name="processing_part">معالجة المقطع %1$d من %2$d</string>
-    <string name="part_label">المقطع %1$d من %2$d · %3$d ث · %4$d كيلوبايت</string>
+    <string name="part_label">المقطع %1$d/%2$d · %3$dث · %4$d كيلوبايت</string>
     <string name="save_all">حفظ الكل</string>
     <string name="share_all_in_order">مشاركة الكل بالترتيب</string>
     <string name="trim_audio">قص المقطع الصوتي</string>
-    <string name="trim_range">%1$d ث – %2$d ث</string>
+    <string name="trim_range">%1$dث – %2$dث</string>
     <string name="set_ringtone">تعيين كنغمة رنين</string>
     <string name="ringtone_set">تم تعيين نغمة الرنين.</string>
     <string name="ringtone_permission">اسمح لريل كِت بتعديل إعدادات النظام ثم حاول مجددًا.</string>
@@ -101,11 +100,18 @@
     <string name="media_no_tracks">لم يتم العثور على مسار صوت أو فيديو صالح.</string>
     <string name="media_empty">الملف المحدد فارغ.</string>
     <string name="media_unreadable">تعذّر فتح الملف. اختر ملفًا آخر.</string>
-    <string name="media_dimensions">%1$d × %2$d · %3$d ثانية</string>
+    <string name="media_dimensions">%1$d × %2$d · %3$dث</string>
     <string name="segment_length">مدة المقطع</string>
-    <string name="seconds_30">٣٠ ثانية</string>
-    <string name="seconds_60">٦٠ ثانية</string>
-    <string name="segment_count">سيتم إنشاء %1$d مقاطع</string>
+    <string name="seconds_30">30ث</string>
+    <string name="seconds_60">60ث</string>
+    <plurals name="segment_count">
+        <item quantity="zero">لن يتم إنشاء مقاطع</item>
+        <item quantity="one">سيتم إنشاء مقطع واحد</item>
+        <item quantity="two">سيتم إنشاء مقطعين</item>
+        <item quantity="few">سيتم إنشاء %1$d مقاطع</item>
+        <item quantity="many">سيتم إنشاء %1$d مقطعًا</item>
+        <item quantity="other">سيتم إنشاء %1$d مقطع</item>
+    </plurals>
     <string name="frame_step_back">−%1$d مللي ثانية</string>
     <string name="frame_step_forward">+%1$d مللي ثانية</string>
     <string name="fast_split">تقسيم سريع</string>
@@ -161,7 +167,7 @@
     <string name="pack_name">اسم الحزمة</string>
     <string name="create_pack">إنشاء حزمة</string>
     <string name="sticker_pack">حزمة الملصقات</string>
-    <string name="sticker_pack_progress">%1$d / %2$d ملصقات</string>
+    <string name="sticker_pack_progress">%1$d / %2$d</string>
     <string name="add_starter_stickers">إضافة ملصقات للوصول إلى 3</string>
     <string name="sticker_min_three_hint">يتطلب واتساب 3 ملصقات على الأقل في الحزمة قبل إضافتها.</string>
     <string name="generate_sticker">إنشاء ملصق</string>
@@ -179,7 +185,7 @@
     <string name="merge_voice_notes">دمج الملاحظات الصوتية</string>
     <string name="audiogram_theme">نسق الفيديو الموجي</string>
     <string name="create_audiogram">إنشاء فيديو موجي</string>
-    <string name="sticker_trim">المقطع: %1$d إلى %2$d ث</string>
+    <string name="sticker_trim">المقطع: %1$dث – %2$dث</string>
     <string name="convert_mp3">تحويل إلى MP3</string>
     <string name="convert_m4a">تحويل إلى M4A</string>
     <string name="unlock_theme">شاهد إعلاناً قصيراً للفتح</string>
@@ -197,7 +203,7 @@
     <string name="delete_media_confirm">هل تريد حذف هذا العنصر نهائيًا؟</string>
     <string name="delete_collection">حذف المجموعة</string>
     <string name="youtube_policy_message">لا يمكن تنزيل روابط YouTube باستخدام ReelKit.</string>
-    <string name="invalid_link">أدخل رابطًا عامًا صالحًا يبدأ بـ HTTP أو HTTPS.</string>
+    <string name="invalid_link">أدخل رابطًا عامًا صالحًا يبدأ بـ HTTPS.</string>
     <string name="clear">مسح</string>
     <string name="check_fetch">تحقق وتنزيل</string>
     <string name="downloading">جارٍ تنزيل الوسائط العامة…</string>
@@ -209,7 +215,14 @@
     <string name="choose_reelkit_tool">اختر أداة ReelKit</string>
     <string name="vault_pin_setup">أنشئ رمزًا من 6 أرقام</string>
     <string name="vault_pin_enter">أدخل الرمز المكوّن من 6 أرقام</string>
-    <string name="vault_cooldown">حاول مجددًا بعد %1$d ثانية</string>
+    <plurals name="vault_cooldown">
+        <item quantity="zero">حاول مجددًا الآن</item>
+        <item quantity="one">حاول مجددًا بعد ثانية واحدة</item>
+        <item quantity="two">حاول مجددًا بعد ثانيتين</item>
+        <item quantity="few">حاول مجددًا بعد %1$d ثوانٍ</item>
+        <item quantity="many">حاول مجددًا بعد %1$d ثانية</item>
+        <item quantity="other">حاول مجددًا بعد %1$d ثانية</item>
+    </plurals>
     <string name="vault_pin_six">يجب أن يتكون الرمز من 6 أرقام.</string>
     <string name="vault_pin_confirm">أعد إدخال الرمز للتأكيد.</string>
     <string name="vault_pin_mismatch">الرمزان غير متطابقين. ابدأ مجددًا.</string>
@@ -280,4 +293,8 @@
     <string name="vault_change_pin">تغيير الرمز</string>
     <string name="vault_update_recovery">تحديث أسئلة الأمان</string>
     <string name="vault_recovery_saved">تم تحديث أسئلة الأمان</string>
+    <string name="already_under_whatsapp_limit">الحجم أقل من 15 م.ب بالفعل؛ جارٍ تحسين التوافق.</string>
+    <string name="job_already_running">توجد عملية معالجة أخرى قيد التشغيل حاليًا.</string>
+    <string name="delete_collection_confirm">حذف هذه المجموعة وإلغاء ربط عناصرها؟</string>
+    <string name="sticker_spec_ok">جاهز لواتساب (512 × 512 · ≤500 كيلوبايت)</string>
 </resources>

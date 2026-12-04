@@ -19,6 +19,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import coil.ImageLoader
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
@@ -85,7 +86,7 @@ fun MediaThumbnail(item: MediaItemEntity, imageLoader: ImageLoader, modifier: Mo
         MediaType.IMAGE, MediaType.STICKER, MediaType.VIDEO -> {
             val request = remember(item.uriString, item.mediaType) {
                 ImageRequest.Builder(context)
-                    .data(Uri.parse(item.uriString))
+                    .data(item.uriString.toUri())
                     .apply { if (item.mediaType == MediaType.VIDEO) videoFrameMillis(500) }
                     .crossfade(true)
                     .build()

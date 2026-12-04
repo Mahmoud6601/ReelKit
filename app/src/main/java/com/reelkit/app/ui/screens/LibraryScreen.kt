@@ -56,6 +56,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.reelkit.app.R
@@ -84,7 +85,7 @@ import java.io.File
 
 class LibraryViewModel(private val container: AppContainer) {
     fun media(query: String, collection: Long?, type: MediaType?, tag: String?) =
-        container.database.mediaDao().filtered(query, collection, type, tag)
+        container.database.mediaDao().filtered(com.reelkit.app.data.db.escapeLikeQuery(query), collection, type, tag)
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
@@ -212,24 +213,42 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
         )
     }
 
+    var deleteCollectionTarget by remember { mutableStateOf<CollectionEntity?>(null) }
     if (collectionDialog) {
         CollectionEditorDialog(
             editTarget,
             onDismiss = { collectionDialog = false },
             onDelete = { existing ->
-                scope.launch {
-                    container.database.mediaDao().clearCollection(existing.id)
-                    container.database.collectionDao().delete(existing.id)
-                }
+                deleteCollectionTarget = existing
                 collectionDialog = false
             },
         ) { name, icon, color ->
             scope.launch {
                 if (editTarget == null) container.database.collectionDao().insert(CollectionEntity(name = name, iconName = icon, colorHex = color))
-                else container.database.collectionDao().update(editTarget!!.id, name, icon, color)
+                else editTarget?.let { container.database.collectionDao().update(it.id, name, icon, color) }
             }
             collectionDialog = false
         }
+    }
+
+    deleteCollectionTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteCollectionTarget = null },
+            title = { Text(stringResource(R.string.delete_collection)) },
+            text = { Text(stringResource(R.string.delete_collection_confirm, target.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        container.database.mediaDao().clearCollection(target.id)
+                        container.database.collectionDao().delete(target.id)
+                    }
+                    deleteCollectionTarget = null
+                }) { Text(stringResource(R.string.delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCollectionTarget = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 
     selected?.let { item ->
@@ -240,7 +259,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
         ModalBottomSheet(onDismissRequest = { selected = null }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (item.mediaType == MediaType.VIDEO || item.mediaType == MediaType.AUDIO) {
-                    VideoPlayerCard(Uri.parse(item.uriString))
+                    VideoPlayerCard(item.uriString.toUri())
                 } else {
                     AsyncImage(model = item.uriString, imageLoader = imageLoader, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(220.dp))
                 }
@@ -299,7 +318,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                         runCatching {
                             val shareUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
                                 MediaStoreSaver.shareUriForFile(context, it)
-                            } ?: Uri.parse(item.uriString)
+                            } ?: item.uriString.toUri()
                             MediaStoreSaver.shareFile(context, shareUri, shareMimeForType(item.mediaType))
                         }.onFailure { message = it.message }
                     }) { Text(stringResource(R.string.share)) }
@@ -316,12 +335,12 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                     }
                                     val tempSource = if (existingFile == null) {
                                         File(context.cacheDir, "vault_lib_${item.id}.$ext").also { out ->
-                                            context.contentResolver.openInputStream(Uri.parse(item.uriString))?.use { src ->
+                                            context.contentResolver.openInputStream(item.uriString.toUri())?.use { src ->
                                                 out.outputStream().use(src::copyTo)
                                             } ?: error(context.getString(R.string.read_media_failed))
                                         }
                                     } else null
-                                    val source = existingFile ?: tempSource!!
+                                    val source = existingFile ?: tempSource ?: error(context.getString(R.string.read_media_failed))
                                     val output = File(context.filesDir, "vault/${System.currentTimeMillis()}_${item.id}_${source.name}.rkv")
                                     try {
                                         output.parentFile?.mkdirs()
@@ -339,7 +358,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                 container.database.mediaDao().upsert(
                                     item.copy(filePath = target.absolutePath, uriString = Uri.fromFile(target).toString(), isInVault = true),
                                 )
-                                val origUri = Uri.parse(item.uriString)
+                                val origUri = item.uriString.toUri()
                                 if (Build.VERSION.SDK_INT >= 30 && origUri.authority == MediaStore.AUTHORITY) {
                                     deleteOriginal = origUri
                                 }
@@ -364,7 +383,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                 onClick = {
                                     val openUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
                                         MediaStoreSaver.shareUriForFile(context, it)
-                                    } ?: Uri.parse(item.uriString)
+                                    } ?: item.uriString.toUri()
                                     onOpenTool(route, openUri)
                                     selected = null
                                 },
@@ -386,7 +405,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                         scope.launch {
                             withContext(Dispatchers.IO) { item.filePath?.let(::File)?.delete() }
                             container.database.mediaDao().delete(item.id)
-                            val mediaUri = Uri.parse(item.uriString)
+                            val mediaUri = item.uriString.toUri()
                             if (mediaUri.authority == MediaStore.AUTHORITY) {
                                 runCatching { context.contentResolver.delete(mediaUri, null, null) }
                             }

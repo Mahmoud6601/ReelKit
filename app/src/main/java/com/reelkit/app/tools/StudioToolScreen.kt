@@ -1,9 +1,12 @@
 package com.reelkit.app.tools
 
+import android.Manifest
 import android.app.Activity
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -47,8 +50,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reelkit.app.R
 import com.reelkit.app.ads.AdBannerSlot
@@ -114,6 +119,11 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) uri = it }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) replacementAudio = it }
+    var pendingRun by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pendingRun?.invoke()
+        pendingRun = null
+    }
     val titleId = when (route) {
         ReelKitRoute.StatusSplitter -> R.string.status_splitter
         ReelKitRoute.VideoCompressor -> R.string.video_compressor
@@ -126,14 +136,14 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
     LaunchedEffect(uri) {
         info = null; validationError = null; output = null; outputs = emptyList()
         waveform = FloatArray(0); ringtoneMessage = null; framePosition = 0L
-        if (uri != null) {
-            when (val result = withContext(Dispatchers.IO) { MediaValidator.inspect(context, uri!!) }) {
+        uri?.let { activeUri ->
+            when (val result = withContext(Dispatchers.IO) { MediaValidator.inspect(context, activeUri) }) {
                 is MediaValidationResult.Valid -> {
                     info = result.info
                     trimStart = 0L
                     trimEnd = result.info.durationMs
                     if (route == ReelKitRoute.AudioExtractor && result.info.hasAudio) {
-                        waveform = withContext(Dispatchers.IO) { AudioTranscoder.extractPcmWaveform(context, uri!!) }
+                        waveform = withContext(Dispatchers.IO) { AudioTranscoder.extractPcmWaveform(context, activeUri) }
                     }
                 }
                 is MediaValidationResult.Invalid -> validationError = context.getString(
@@ -181,10 +191,12 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                         ) { Text(stringResource(R.string.pick_audio_or_video)) }
                     }
                 }
-                if (validationError != null) StudioCard { Text(validationError!!, color = MaterialTheme.colorScheme.error) }
-                if (uri != null && info != null) {
+                validationError?.let { err -> StudioCard { Text(err, color = MaterialTheme.colorScheme.error) } }
+                val currentUri = uri
+                val currentInfo = info
+                if (currentUri != null && currentInfo != null) {
                     VideoPlayerCard(
-                        uri = uri!!,
+                        uri = currentUri,
                         seekToMs = when (route) {
                             ReelKitRoute.AudioExtractor -> trimStart
                             ReelKitRoute.FrameGrabber -> framePosition
@@ -194,7 +206,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                         endAtMs = if (route == ReelKitRoute.AudioExtractor) trimEnd else null,
                         onPosition = { framePosition = it },
                     )
-                    Text(stringResource(R.string.media_dimensions, info!!.width, info!!.height, info!!.durationMs / 1000), style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.media_dimensions, currentInfo.width, currentInfo.height, currentInfo.durationMs / 1000), style = MaterialTheme.typography.bodyMedium)
                     when (route) {
                         ReelKitRoute.StatusSplitter -> {
                             StudioCard {
@@ -208,7 +220,8 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                     StudioChoiceChip(selected = chunkMs == 60_000L, onClick = { chunkMs = 60_000L }, label = stringResource(R.string.seconds_60))
                                 }
                                 Slider(value = chunkMs.toFloat(), onValueChange = { chunkMs = it.toLong() }, valueRange = 5_000f..120_000f)
-                                Text(stringResource(R.string.segment_count, StatusSplitPlanner.planSegments(info!!.durationMs, chunkMs).size))
+                                val segmentCount = StatusSplitPlanner.planSegments(currentInfo.durationMs, chunkMs).size
+                                Text(pluralStringResource(R.plurals.segment_count, segmentCount, segmentCount))
                             }
                         }
                         ReelKitRoute.VideoCompressor -> {
@@ -220,13 +233,20 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 }
                                 StudioChoiceChip(preset == CompressionPreset.CUSTOM, { preset = CompressionPreset.CUSTOM }, stringResource(R.string.custom_target))
                                 if (preset == CompressionPreset.CUSTOM) Slider(value = customMb, onValueChange = { customMb = it }, valueRange = 2f..100f)
-                                val plan = CompressionCalculator.calculate(info!!.durationMs, info!!.sizeBytes, info!!.width, info!!.height, preset, customMb)
+                                val plan = CompressionCalculator.calculate(currentInfo.durationMs, currentInfo.sizeBytes, currentInfo.width, currentInfo.height, preset, customMb)
                                 Text(stringResource(R.string.compression_plan, plan.targetBytes / (1024f * 1024f), plan.videoBitrate / 1000, plan.targetHeight))
+                                if (preset == CompressionPreset.WHATSAPP_OPTIMAL && currentInfo.sizeBytes <= 15L * 1024 * 1024) {
+                                    Text(
+                                        stringResource(R.string.already_under_whatsapp_limit),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                    )
+                                }
                             }
                         }
                         ReelKitRoute.AudioExtractor -> {
-                            if (!info!!.hasAudio) StudioCard { Text(stringResource(R.string.silent_video), color = MaterialTheme.colorScheme.error) }
-                            if (info!!.hasAudio) {
+                            if (!currentInfo.hasAudio) StudioCard { Text(stringResource(R.string.silent_video), color = MaterialTheme.colorScheme.error) }
+                            if (currentInfo.hasAudio) {
                                 StudioCard {
                                     Text(stringResource(R.string.trim_audio), style = MaterialTheme.typography.titleMedium)
                                     if (waveform.isNotEmpty()) {
@@ -234,16 +254,16 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                             waveform.forEach { peak -> Box(Modifier.weight(1f).height((6 + peak * 44).dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(3.dp))) }
                                         }
                                     }
-                                    val minGap = minOf(500L, info!!.durationMs.coerceAtLeast(1L))
+                                    val minGap = minOf(500L, currentInfo.durationMs.coerceAtLeast(1L))
                                     RangeSlider(
                                         value = trimStart.toFloat()..trimEnd.toFloat(),
                                         onValueChange = { range ->
-                                            val s = range.start.toLong().coerceIn(0L, (info!!.durationMs - minGap).coerceAtLeast(0L))
-                                            val e = range.endInclusive.toLong().coerceIn((s + minGap).coerceAtMost(info!!.durationMs), info!!.durationMs)
+                                            val s = range.start.toLong().coerceIn(0L, (currentInfo.durationMs - minGap).coerceAtLeast(0L))
+                                            val e = range.endInclusive.toLong().coerceIn((s + minGap).coerceAtMost(currentInfo.durationMs), currentInfo.durationMs)
                                             trimStart = s
                                             trimEnd = e
                                         },
-                                        valueRange = 0f..info!!.durationMs.toFloat().coerceAtLeast(1f),
+                                        valueRange = 0f..currentInfo.durationMs.toFloat().coerceAtLeast(1f),
                                     )
                                     Text(stringResource(R.string.trim_range, trimStart / 1000, trimEnd / 1000))
                                 }
@@ -297,7 +317,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(-500L, -100L, -33L, 33L, 100L, 500L).forEach { delta ->
                                     TextButton(onClick = {
-                                        framePosition = (framePosition + delta).coerceIn(0, info!!.durationMs)
+                                        framePosition = (framePosition + delta).coerceIn(0, currentInfo.durationMs)
                                         seekTrigger++
                                     }) { Text(stringResource(if (delta > 0) R.string.frame_step_forward else R.string.frame_step_back, kotlin.math.abs(delta))) }
                                 }
@@ -308,67 +328,82 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                     StudioPrimaryButton(
                         text = stringResource(if (running) R.string.processing else R.string.create_output),
                         onClick = {
-                            val source = uri!!
-                            val metadata = info!!
-                            val extension = when (route) {
-                                ReelKitRoute.FrameGrabber -> if (png) ".png" else ".jpg"
-                                ReelKitRoute.AudioExtractor -> if (audioOnly) ".mp3" else ".m4a"
-                                else -> ".mp4"
-                            }
-                            val out = File(context.cacheDir, "reelkit_${System.currentTimeMillis()}$extension")
-                            output = out
-                            outputs = emptyList()
-                            chosenKind = when (route) {
-                                ReelKitRoute.FrameGrabber -> SavedMediaKind.IMAGE
-                                ReelKitRoute.AudioExtractor -> SavedMediaKind.AUDIO
-                                else -> SavedMediaKind.VIDEO
-                            }
-                            val jobTitle = context.getString(titleId)
-                            showOriginal = false
-                            activeJobId = container.processingJobs.start(jobTitle, { out.delete(); outputs.forEach { it.delete() } }) { update ->
-                                update(.05f, context.getString(R.string.processing))
-                                if (route == ReelKitRoute.FrameGrabber) {
-                                    withContext(Dispatchers.IO) {
-                                        FrameGrabberEngine.capture(context, source, framePosition, png, destination = out)
-                                    }
-                                } else if (route == ReelKitRoute.AudioExtractor && !metadata.hasAudio) {
-                                    error(context.getString(R.string.silent_video))
-                                } else when (route) {
-                                    ReelKitRoute.AudioExtractor -> AudioExtractorEngine.extract(context, source, out, trimStart, trimEnd, preferMp3 = audioOnly).also { output = it }
-                                    ReelKitRoute.QuickEdit -> when (quickMode) {
-                                        0 -> Media3Export.export(context, source, out, removeAudio = true)
-                                        1 -> Media3Export.replaceAudio(context, source, replacementAudio ?: error(context.getString(R.string.choose_audio)), metadata.durationMs, out)
-                                        else -> Media3Export.export(context, source, out, effects = QuickEditEngine.speedEffect(speed), audioProcessors = QuickEditEngine.speedAudioProcessor(speed))
-                                    }
-                                    ReelKitRoute.StatusSplitter -> {
-                                        val segments = StatusSplitPlanner.planSegments(metadata.durationMs, chunkMs)
-                                        if (segments.isEmpty()) error(context.getString(R.string.media_empty))
-                                        val partFiles = segments.mapIndexed { index, _ -> File(context.cacheDir, "${out.nameWithoutExtension}_part${index + 1}.mp4") }
-                                        outputs = partFiles
-                                        segmentRanges = segments
-                                        segments.forEachIndexed { index, segment ->
-                                            update(index.toFloat() / segments.size, context.getString(R.string.processing_part, index + 1, segments.size))
-                                            val copied = if (fastSplit && metadata.hasVideo) {
-                                                runCatching { withContext(Dispatchers.IO) { StatusSplitterEngine.fastSplit(context, source, segment, partFiles[index]) } }.getOrNull()
-                                            } else null
-                                            if (copied == null) Media3Export.export(context, source, partFiles[index], startMs = segment.startMs, endMs = segment.endMs)
-                                        }
-                                        output = partFiles.first()
-                                        partFiles.first()
-                                    }
-                                    ReelKitRoute.VideoCompressor -> {
-                                        val plan = CompressionCalculator.calculate(metadata.durationMs, metadata.sizeBytes, metadata.width, metadata.height, preset, customMb)
-                                        VideoCompressorEngine.compress(context, source, out, plan, metadata.width, metadata.height, metadata.sizeBytes)
-                                    }
-                                    ReelKitRoute.VerticalBlur -> Media3Export.export(context, source, out, effects = VerticalBlurEngine.verticalEffect(verticalWidth, verticalStyle))
-                                    else -> Media3Export.export(context, source, out)
+                            val launchTool: () -> Unit = {
+                                val source = currentUri
+                                val metadata = currentInfo
+                                val extension = when (route) {
+                                    ReelKitRoute.FrameGrabber -> if (png) ".png" else ".jpg"
+                                    ReelKitRoute.AudioExtractor -> if (audioOnly) ".mp3" else ".m4a"
+                                    else -> ".mp4"
                                 }
-                                update(1f, context.getString(R.string.processing_done))
-                                context.getString(R.string.output_ready)
+                                val out = File(context.cacheDir, "reelkit_${System.currentTimeMillis()}$extension")
+                                output = out
+                                outputs = emptyList()
+                                chosenKind = when (route) {
+                                    ReelKitRoute.FrameGrabber -> SavedMediaKind.IMAGE
+                                    ReelKitRoute.AudioExtractor -> SavedMediaKind.AUDIO
+                                    else -> SavedMediaKind.VIDEO
+                                }
+                                val jobTitle = context.getString(titleId)
+                                showOriginal = false
+                                val newJobId = container.processingJobs.start(jobTitle, { out.delete(); outputs.forEach { it.delete() } }) { update ->
+                                    update(.05f, context.getString(R.string.processing))
+                                    if (route == ReelKitRoute.FrameGrabber) {
+                                        withContext(Dispatchers.IO) {
+                                            FrameGrabberEngine.capture(context, source, framePosition, png, destination = out)
+                                        }
+                                    } else if (route == ReelKitRoute.AudioExtractor && !metadata.hasAudio) {
+                                        error(context.getString(R.string.silent_video))
+                                    } else when (route) {
+                                        ReelKitRoute.AudioExtractor -> AudioExtractorEngine.extract(context, source, out, trimStart, trimEnd, preferMp3 = audioOnly).also { output = it }
+                                        ReelKitRoute.QuickEdit -> when (quickMode) {
+                                            0 -> Media3Export.export(context, source, out, removeAudio = true)
+                                            1 -> Media3Export.replaceAudio(context, source, replacementAudio ?: error(context.getString(R.string.choose_audio)), metadata.durationMs, out)
+                                            else -> Media3Export.export(context, source, out, effects = QuickEditEngine.speedEffect(speed), audioProcessors = QuickEditEngine.speedAudioProcessor(speed))
+                                        }
+                                        ReelKitRoute.StatusSplitter -> {
+                                            val segments = StatusSplitPlanner.planSegments(metadata.durationMs, chunkMs)
+                                            if (segments.isEmpty()) error(context.getString(R.string.media_empty))
+                                            val partFiles = segments.mapIndexed { index, _ -> File(context.cacheDir, "${out.nameWithoutExtension}_part${index + 1}.mp4") }
+                                            outputs = partFiles
+                                            segmentRanges = segments
+                                            segments.forEachIndexed { index, segment ->
+                                                update(index.toFloat() / segments.size, context.getString(R.string.processing_part, index + 1, segments.size))
+                                                val copied = if (fastSplit && metadata.hasVideo) {
+                                                    runCatching { withContext(Dispatchers.IO) { StatusSplitterEngine.fastSplit(context, source, segment, partFiles[index]) } }.getOrNull()
+                                                } else null
+                                                if (copied == null) Media3Export.export(context, source, partFiles[index], startMs = segment.startMs, endMs = segment.endMs)
+                                            }
+                                            output = partFiles.first()
+                                            partFiles.first()
+                                        }
+                                        ReelKitRoute.VideoCompressor -> {
+                                            val plan = CompressionCalculator.calculate(metadata.durationMs, metadata.sizeBytes, metadata.width, metadata.height, preset, customMb)
+                                            VideoCompressorEngine.compress(context, source, out, plan, metadata.width, metadata.height, metadata.sizeBytes)
+                                        }
+                                        ReelKitRoute.VerticalBlur -> Media3Export.export(context, source, out, effects = VerticalBlurEngine.verticalEffect(verticalWidth, verticalStyle))
+                                        else -> Media3Export.export(context, source, out)
+                                    }
+                                    update(1f, context.getString(R.string.processing_done))
+                                    context.getString(R.string.output_ready)
+                                }
+                                if (newJobId == null) {
+                                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.job_already_running)) }
+                                } else {
+                                    activeJobId = newJobId
+                                }
+                            }
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                pendingRun = launchTool
+                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                launchTool()
                             }
                         },
                         enabled = !running &&
-                            (route != ReelKitRoute.AudioExtractor || (info!!.hasAudio && trimEnd > trimStart)) &&
+                            (route != ReelKitRoute.AudioExtractor || (currentInfo.hasAudio && trimEnd > trimStart)) &&
                             (route != ReelKitRoute.QuickEdit || quickMode != 1 || replacementAudio != null),
                     )
 
@@ -384,6 +419,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                     }
                     if (state is ProcessingJobState.Failed) Text(state.errorMessage, color = MaterialTheme.colorScheme.error)
 
+                    val completedOutput = output
                     if (state is ProcessingJobState.Completed && outputs.isNotEmpty() && route == ReelKitRoute.StatusSplitter) {
                         val existingParts = outputs.filter { it.isFile }
                         if (existingParts.isNotEmpty()) {
@@ -424,14 +460,14 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 }
                             }
                         }
-                    } else if (state is ProcessingJobState.Completed && output?.exists() == true) {
+                    } else if (state is ProcessingJobState.Completed && completedOutput?.exists() == true) {
                         if (route == ReelKitRoute.VideoCompressor) {
-                            val originalMb = info!!.sizeBytes / (1024f * 1024f)
-                            val compressedMb = output!!.length() / (1024f * 1024f)
-                            val savedPercent = if (info!!.sizeBytes > 0) (((info!!.sizeBytes - output!!.length()).coerceAtLeast(0) * 100) / info!!.sizeBytes).toInt() else 0
+                            val originalMb = currentInfo.sizeBytes / (1024f * 1024f)
+                            val compressedMb = completedOutput.length() / (1024f * 1024f)
+                            val savedPercent = if (currentInfo.sizeBytes > 0) (((currentInfo.sizeBytes - completedOutput.length()).coerceAtLeast(0) * 100) / currentInfo.sizeBytes).toInt() else 0
                             StudioCard {
                                 Text(stringResource(R.string.before_after, originalMb, compressedMb, savedPercent), style = MaterialTheme.typography.titleMedium)
-                                if (output!!.length() >= info!!.sizeBytes) {
+                                if (completedOutput.length() >= currentInfo.sizeBytes) {
                                     Text(
                                         stringResource(R.string.already_compressed_note),
                                         style = MaterialTheme.typography.bodyMedium,
@@ -445,30 +481,38 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             }
                         }
                         if (chosenKind == SavedMediaKind.IMAGE) {
-                            val bitmap by produceState<Bitmap?>(initialValue = null, output) {
-                                value = output?.takeIf { it.isFile }?.let { file ->
-                                    withContext(Dispatchers.IO) { BitmapFactory.decodeFile(file.absolutePath) }
+                            val bitmap by produceState<Bitmap?>(initialValue = null, completedOutput) {
+                                value = completedOutput.takeIf { it.isFile }?.let { file ->
+                                    withContext(Dispatchers.IO) {
+                                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                        BitmapFactory.decodeFile(file.absolutePath, bounds)
+                                        var sample = 1
+                                        while (bounds.outWidth / sample > 1920 || bounds.outHeight / sample > 1920) {
+                                            sample *= 2
+                                        }
+                                        BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+                                    }
                                 }
                             }
-                            if (bitmap != null) {
-                                Image(bitmap!!.asImageBitmap(), contentDescription = stringResource(R.string.captured_frame), modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp))
+                            bitmap?.let { bmp ->
+                                Image(bmp.asImageBitmap(), contentDescription = stringResource(R.string.captured_frame), modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp))
                             }
                         } else {
-                            VideoPlayerCard(if (route == ReelKitRoute.VideoCompressor && showOriginal) uri!! else Uri.fromFile(output!!))
+                            VideoPlayerCard(if (route == ReelKitRoute.VideoCompressor && showOriginal) currentUri else Uri.fromFile(completedOutput))
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            OutlinedButton(onClick = { scope.launch { saveAndConfirm(context, listOf(output!!), chosenKind, route.path, snackbarHostState) } }, modifier = Modifier.weight(1f)) {
+                            OutlinedButton(onClick = { scope.launch { saveAndConfirm(context, listOf(completedOutput), chosenKind, route.path, snackbarHostState) } }, modifier = Modifier.weight(1f)) {
                                 Text(stringResource(R.string.save))
                             }
                             Button(
                                 onClick = {
                                     MediaStoreSaver.shareFile(
                                         context,
-                                        MediaStoreSaver.shareUriForFile(context, output!!),
+                                        MediaStoreSaver.shareUriForFile(context, completedOutput),
                                         if (chosenKind == SavedMediaKind.IMAGE) {
                                             if (png) "image/png" else "image/jpeg"
                                         } else if (chosenKind == SavedMediaKind.AUDIO) {
-                                            if (output!!.extension.equals("mp3", true)) "audio/mpeg" else "audio/mp4"
+                                            if (completedOutput.extension.equals("mp3", true)) "audio/mpeg" else "audio/mp4"
                                         } else "video/mp4",
                                     )
                                 },
@@ -480,7 +524,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 onClick = {
                                     scope.launch {
                                         ringtoneMessage = context.getString(
-                                            when (RingtoneHelper.saveAndSet(context, output!!)) {
+                                            when (RingtoneHelper.saveAndSet(context, completedOutput)) {
                                                 RingtoneResult.SET -> R.string.ringtone_set
                                                 RingtoneResult.PERMISSION_REQUIRED -> R.string.ringtone_permission
                                                 RingtoneResult.OEM_REJECTED -> R.string.ringtone_oem_rejected
@@ -493,7 +537,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             ringtoneMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
-                    OutlinedButton(onClick = { picker.launch("video/*") }, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(onClick = { picker.launch("video/*") }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.choose_another_video))
                     }
                 }

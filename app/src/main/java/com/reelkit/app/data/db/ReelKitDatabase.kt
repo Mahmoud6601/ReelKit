@@ -7,7 +7,8 @@ import androidx.room.TypeConverters
 
 class ReelKitConverters {
     @TypeConverter fun mediaTypeToString(value: MediaType): String = value.name
-    @TypeConverter fun stringToMediaType(value: String): MediaType = MediaType.valueOf(value)
+    @TypeConverter fun stringToMediaType(value: String): MediaType =
+        runCatching { MediaType.valueOf(value) }.getOrDefault(MediaType.VIDEO)
 }
 
 @Database(

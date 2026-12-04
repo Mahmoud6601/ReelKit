@@ -62,7 +62,16 @@ object PublicLinkExtractor {
 
     private fun normalizeUrl(raw: String): String? =
         raw.replace("\\u0026", "&").replace("\\/", "/").replace("&amp;", "&")
-            .takeIf { (it.startsWith("http://") || it.startsWith("https://")) && !PlatformPolicyGuard.isBlockedUrl(it) }
+            .takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
+
+    private fun readUtf8Capped(body: okhttp3.ResponseBody?, maxBytes: Int = 2 * 1024 * 1024): String {
+        if (body == null) return ""
+        val source = body.source()
+        source.request(maxBytes.toLong())
+        val buffer = source.buffer.clone()
+        val count = minOf(buffer.size, maxBytes.toLong())
+        return buffer.readString(count, Charsets.UTF_8)
+    }
 
     private fun resolveRedditAudioUrl(videoUrl: String): String? {
         val base = videoUrl.substringBefore('?').substringBeforeLast('/')
@@ -94,7 +103,7 @@ object PublicLinkExtractor {
                         .build()
                     client.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) error("HTTP ${response.code}")
-                        val body = response.body?.string().orEmpty()
+                        val body = readUtf8Capped(response.body)
                         if (platform == LinkPlatform.REDDIT) redditPair = parseRedditJson(body)
                         media = when (platform) {
                             LinkPlatform.TIKTOK -> parseTikTokHtmlOrJson(body)
@@ -113,13 +122,14 @@ object PublicLinkExtractor {
                 }
                 if (media != null) break
             }
-            if (media == null) {
+            val safeMedia = media?.takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
+            if (safeMedia == null) {
                 ExtractedMedia("", platform, fallbackRequired = true)
             } else {
                 val resolvedAudio = if (platform == LinkPlatform.REDDIT && redditPair?.first != null) {
-                    resolveRedditAudioUrl(media!!)
+                    resolveRedditAudioUrl(safeMedia)?.takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
                 } else null
-                ExtractedMedia(media!!, platform, audioUrl = resolvedAudio)
+                ExtractedMedia(safeMedia, platform, audioUrl = resolvedAudio)
             }
         }
     }

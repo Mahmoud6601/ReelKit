@@ -1,5 +1,6 @@
 package com.reelkit.app.media
 
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -11,6 +12,8 @@ import androidx.core.content.FileProvider
 import com.reelkit.app.BuildConfig
 import com.reelkit.app.data.db.MediaItemEntity
 import com.reelkit.app.data.db.MediaType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class SavedMediaKind { VIDEO, AUDIO, RINGTONE, IMAGE }
@@ -24,7 +27,8 @@ object MediaStoreSaver {
         durationMs: Long? = null,
         width: Int? = null,
         height: Int? = null,
-    ): Uri {
+    ): Uri = withContext(Dispatchers.IO) {
+        require(file.isFile && file.length() > 0L) { "Output file is empty or missing" }
         val resolver = context.contentResolver
         val collection = when (kind) {
             SavedMediaKind.VIDEO -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
@@ -37,10 +41,20 @@ object MediaStoreSaver {
             SavedMediaKind.RINGTONE -> Environment.DIRECTORY_RINGTONES + "/ReelKit"
             SavedMediaKind.IMAGE -> Environment.DIRECTORY_PICTURES + "/ReelKit"
         }
+        val ext = file.extension.lowercase()
         val mime = when (kind) {
-            SavedMediaKind.VIDEO -> "video/mp4"
-            SavedMediaKind.AUDIO, SavedMediaKind.RINGTONE -> if (file.extension.equals("mp3", true)) "audio/mpeg" else "audio/mp4"
-            SavedMediaKind.IMAGE -> when (file.extension.lowercase()) {
+            SavedMediaKind.VIDEO -> when (ext) {
+                "webm" -> "video/webm"
+                "mkv" -> "video/x-matroska"
+                else -> "video/mp4"
+            }
+            SavedMediaKind.AUDIO, SavedMediaKind.RINGTONE -> when (ext) {
+                "mp3" -> "audio/mpeg"
+                "wav" -> "audio/wav"
+                "ogg", "opus" -> "audio/ogg"
+                else -> "audio/mp4"
+            }
+            SavedMediaKind.IMAGE -> when (ext) {
                 "png" -> "image/png"
                 "webp" -> "image/webp"
                 else -> "image/jpeg"
@@ -82,34 +96,56 @@ object MediaStoreSaver {
                     height = height,
                 ),
             )
-            return uri
+            uri
         } catch (e: Exception) {
             resolver.delete(uri, null, null)
             throw e
         }
     }
 
-    fun shareUriForFile(context: Context, file: File): Uri =
-        FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
+    fun shareUriForFile(context: Context, file: File): Uri {
+        val canonical = file.canonicalFile
+        val allowedRoots = listOf(
+            File(context.cacheDir, "share").canonicalFile,
+            File(context.filesDir, "library").canonicalFile,
+            File(context.filesDir, "stickers").canonicalFile,
+        )
+        val exposed = if (allowedRoots.any { canonical.path.startsWith(it.path + File.separator) }) {
+            canonical
+        } else {
+            val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
+            val staged = File(shareDir, canonical.name)
+            canonical.copyTo(staged, overwrite = true)
+            staged
+        }
+        return FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", exposed)
+    }
 
     fun shareFile(context: Context, uri: Uri, mimeType: String) {
-        context.startActivity(
-            Intent.createChooser(
-                Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM, uri)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                null,
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        val target = Intent(Intent.ACTION_SEND)
+            .setType(mimeType)
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri("", uri) }
+        val chooser = Intent.createChooser(target, null)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(chooser)
     }
 
     fun shareFiles(context: Context, uris: List<Uri>, mimeType: String) {
-        context.startActivity(
-            Intent.createChooser(
-                Intent(Intent.ACTION_SEND_MULTIPLE).setType(mimeType)
-                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                null,
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        val target = Intent(Intent.ACTION_SEND_MULTIPLE)
+            .setType(mimeType)
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply {
+                if (uris.isNotEmpty()) {
+                    val clip = ClipData.newRawUri("", uris.first())
+                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                    clipData = clip
+                }
+            }
+        val chooser = Intent.createChooser(target, null)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        context.startActivity(chooser)
     }
 }

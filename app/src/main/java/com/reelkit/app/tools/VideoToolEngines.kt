@@ -27,6 +27,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -121,6 +122,7 @@ object StatusSplitterEngine {
             var lastAudioPtsUs = -1L
 
             while (extractor.sampleTrackIndex >= 0) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("Cancelled")
                 val track = extractor.sampleTrackIndex
                 val sampleTime = extractor.sampleTime
                 if (sampleTime < 0L) break
@@ -149,7 +151,7 @@ object StatusSplitterEngine {
                 }
                 if (!extractor.advance()) break
             }
-            check(videoSamples >= 3) { "Insufficient video frames in segment" }
+            check(videoSamples >= 1) { "Insufficient video frames in segment" }
             muxer.stop()
             started = false
             muxer.release()
@@ -159,12 +161,13 @@ object StatusSplitterEngine {
             try {
                 verifier.setDataSource(output.absolutePath)
                 val outDurMs = verifier.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val maxAllowedDurMs = segment.durationMs + 1_200L
                 val firstFrame = verifier.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 val midFrame = verifier.getFrameAtTime((outDurMs / 2L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                val valid = outDurMs >= 150L && firstFrame != null && midFrame != null
+                val valid = outDurMs >= 150L && outDurMs <= maxAllowedDurMs && firstFrame != null && midFrame != null
                 firstFrame?.recycle()
                 midFrame?.recycle()
-                check(valid) { "Segment verification failed" }
+                check(valid) { "Segment verification failed (duration=${outDurMs}ms)" }
             } finally {
                 verifier.release()
             }
@@ -301,6 +304,7 @@ object Media3Export {
                 }
 
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                    output.delete()
                     if (continuation.isActive) continuation.resumeWithException(exportException)
                 }
             })
@@ -411,6 +415,9 @@ object VideoCompressorEngine {
                     audioBitrate = audioBps,
                     preferCbr = true,
                 )
+            } catch (c: CancellationException) {
+                dest.delete()
+                throw c
             } catch (_: Exception) {
                 dest.delete()
                 Media3Export.export(
@@ -426,15 +433,23 @@ object VideoCompressorEngine {
         }
 
         val pass1 = runPass(output, plan.targetHeight, plan.videoBitrate, plan.audioBitrate, plan.targetFps)
-        if (originalSizeBytes > 0L && plan.targetBytes < originalSizeBytes && pass1.length() >= (originalSizeBytes * 0.95).toLong()) {
+        val missedOriginalReduction = originalSizeBytes > 0L && plan.targetBytes < originalSizeBytes && pass1.length() >= (originalSizeBytes * 0.95).toLong()
+        val missedTargetCap = plan.targetBytes > 0L && pass1.length() > (plan.targetBytes * 1.05).toLong()
+        if (missedOriginalReduction || missedTargetCap) {
             val pass2File = File(output.parentFile, "p2_${output.name}")
             val tightHeight = ((plan.targetHeight * 0.72f).toInt().coerceAtLeast(180) / 2) * 2
             val tightVideo = (plan.videoBitrate * 0.55f).toInt().coerceAtLeast(64_000)
-            val pass2 = runCatching {
+            val pass2 = try {
                 runPass(pass2File, tightHeight, tightVideo, 48_000, minOf(plan.targetFps, 20))
-            }.getOrNull()
+            } catch (c: CancellationException) {
+                pass2File.delete()
+                throw c
+            } catch (_: Exception) {
+                pass2File.delete()
+                null
+            }
             if (pass2 != null && pass2.exists() && pass2.length() > 0L && pass2.length() < pass1.length()) {
-                pass2.copyTo(output, overwrite = true)
+                withContext(Dispatchers.IO) { pass2.copyTo(output, overwrite = true) }
             }
             pass2File.delete()
         }

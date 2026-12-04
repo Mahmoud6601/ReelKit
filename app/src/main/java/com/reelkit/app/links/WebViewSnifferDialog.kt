@@ -1,8 +1,10 @@
 package com.reelkit.app.links
 
 import android.annotation.SuppressLint
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Column
@@ -44,19 +46,28 @@ fun WebViewSnifferDialog(
                 factory = {
                     WebView(context).apply {
                         settings.javaScriptEnabled = true
+                        settings.allowFileAccess = false
+                        settings.allowContentAccess = false
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        settings.userAgentString =
+                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/123 Mobile Safari/537.36"
                         webViewClient = object : WebViewClient() {
                             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                 val next = request?.url?.toString().orEmpty()
-                                if (PlatformPolicyGuard.isBlockedUrl(next)) {
-                                    post { onBlockedYouTube() }
-                                    return true
+                                return when (PlatformPolicyGuard.check(next)) {
+                                    LinkCheckResult.BlockedYouTube -> {
+                                        post { onBlockedYouTube() }
+                                        true
+                                    }
+                                    LinkCheckResult.Invalid -> true
+                                    is LinkCheckResult.Allowed -> false
                                 }
-                                return false
                             }
 
                             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                                 val candidate = request?.url?.toString().orEmpty()
-                                if (PlatformPolicyGuard.isBlockedUrl(candidate)) {
+                                val status = PlatformPolicyGuard.check(candidate)
+                                if (status !is LinkCheckResult.Allowed) {
                                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                 }
                                 val ext = candidate.substringBefore('?').substringAfterLast('.').lowercase()
@@ -66,12 +77,17 @@ fun WebViewSnifferDialog(
                                 return super.shouldInterceptRequest(view, request)
                             }
                         }
-                        loadUrl(url, mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/123 Mobile Safari/537.36"))
+                        if (PlatformPolicyGuard.check(url) is LinkCheckResult.Allowed) {
+                            loadUrl(url)
+                        }
                     }
                 },
                 onRelease = { webView ->
                     webView.stopLoading()
                     webView.loadUrl("about:blank")
+                    webView.clearHistory()
+                    webView.clearCache(true)
+                    CookieManager.getInstance().removeAllCookies(null)
                     webView.destroy()
                 },
             )

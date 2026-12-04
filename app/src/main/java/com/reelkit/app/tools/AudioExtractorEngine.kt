@@ -6,6 +6,7 @@ import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.core.net.toUri
 import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.SavedMediaKind
 import java.io.File
@@ -29,7 +30,7 @@ enum class RingtoneResult { SET, PERMISSION_REQUIRED, OEM_REJECTED }
 object RingtoneHelper {
     fun requestWriteSettings(context: Context) {
         if (!Settings.System.canWrite(context)) {
-            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:${context.packageName}".toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
         }
     }

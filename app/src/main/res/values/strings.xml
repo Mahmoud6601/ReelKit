@@ -16,7 +16,6 @@
     <string name="open_library">Open library</string>
     <string name="split_status">Split Status</string>
     <string name="compress_video">Compress</string>
-    <string name="save_link">Save Link</string>
     <string name="make_sticker">Make Sticker</string>
     <string name="status_saver">Status Saver</string>
     <string name="video_reels">Video &amp; Reels</string>
@@ -88,11 +87,11 @@
     <string name="speed_value">Speed: %1$.2fx</string>
     <string name="speed_option">%1$.2fx</string>
     <string name="processing_part">Processing part %1$d of %2$d</string>
-    <string name="part_label">Part %1$d of %2$d · %3$d sec · %4$d KB</string>
+    <string name="part_label">Part %1$d/%2$d · %3$ds · %4$d KB</string>
     <string name="save_all">Save all</string>
     <string name="share_all_in_order">Share all in order</string>
     <string name="trim_audio">Trim audio range</string>
-    <string name="trim_range">%1$d sec – %2$d sec</string>
+    <string name="trim_range">%1$ds – %2$ds</string>
     <string name="set_ringtone">Set as ringtone</string>
     <string name="ringtone_set">Ringtone set.</string>
     <string name="ringtone_permission">Allow ReelKit to modify system settings, then try again.</string>
@@ -101,11 +100,14 @@
     <string name="media_no_tracks">No playable audio or video track was found.</string>
     <string name="media_empty">The selected file is empty.</string>
     <string name="media_unreadable">This media could not be opened. Choose another file.</string>
-    <string name="media_dimensions">%1$d × %2$d · %3$d sec</string>
+    <string name="media_dimensions">%1$d × %2$d · %3$ds</string>
     <string name="segment_length">Segment length</string>
-    <string name="seconds_30">30 sec</string>
-    <string name="seconds_60">60 sec</string>
-    <string name="segment_count">%1$d segments will be created</string>
+    <string name="seconds_30">30s</string>
+    <string name="seconds_60">60s</string>
+    <plurals name="segment_count">
+        <item quantity="one">%1$d segment will be created</item>
+        <item quantity="other">%1$d segments will be created</item>
+    </plurals>
     <string name="frame_step_back">−%1$d ms</string>
     <string name="frame_step_forward">+%1$d ms</string>
     <string name="fast_split">Fast split</string>
@@ -161,7 +163,7 @@
     <string name="pack_name">Pack name</string>
     <string name="create_pack">Create pack</string>
     <string name="sticker_pack">Sticker pack</string>
-    <string name="sticker_pack_progress">%1$d / %2$d stickers</string>
+    <string name="sticker_pack_progress">%1$d / %2$d</string>
     <string name="add_starter_stickers">Add starter stickers to reach 3</string>
     <string name="sticker_min_three_hint">WhatsApp requires at least 3 stickers in a pack before adding it.</string>
     <string name="generate_sticker">Generate Sticker</string>
@@ -179,7 +181,7 @@
     <string name="merge_voice_notes">Merge voice notes</string>
     <string name="audiogram_theme">Audiogram theme</string>
     <string name="create_audiogram">Create audiogram</string>
-    <string name="sticker_trim">Clip: %1$d to %2$d sec</string>
+    <string name="sticker_trim">Clip: %1$ds – %2$ds</string>
     <string name="convert_mp3">Convert to MP3</string>
     <string name="convert_m4a">Convert to M4A</string>
     <string name="unlock_theme">Watch a short ad to unlock</string>
@@ -197,7 +199,7 @@
     <string name="delete_media_confirm">Permanently delete this item?</string>
     <string name="delete_collection">Delete collection</string>
     <string name="youtube_policy_message">YouTube links cannot be downloaded with ReelKit.</string>
-    <string name="invalid_link">Enter a valid public HTTP or HTTPS link.</string>
+    <string name="invalid_link">Enter a valid public HTTPS link.</string>
     <string name="clear">Clear</string>
     <string name="check_fetch">Check &amp; Fetch</string>
     <string name="downloading">Downloading public media…</string>
@@ -209,7 +211,10 @@
     <string name="choose_reelkit_tool">Choose ReelKit Tool</string>
     <string name="vault_pin_setup">Create a 6-digit PIN</string>
     <string name="vault_pin_enter">Enter your 6-digit PIN</string>
-    <string name="vault_cooldown">Try again in %1$d seconds</string>
+    <plurals name="vault_cooldown">
+        <item quantity="one">Try again in %1$d second</item>
+        <item quantity="other">Try again in %1$d seconds</item>
+    </plurals>
     <string name="vault_pin_six">PIN must contain 6 digits.</string>
     <string name="vault_pin_confirm">Enter the PIN again to confirm.</string>
     <string name="vault_pin_mismatch">PINs did not match. Start again.</string>
@@ -280,4 +285,8 @@
     <string name="vault_change_pin">Change PIN</string>
     <string name="vault_update_recovery">Update questions</string>
     <string name="vault_recovery_saved">Security questions updated</string>
+    <string name="already_under_whatsapp_limit">Already under 15 MB WhatsApp limit; optimizing stream compatibility.</string>
+    <string name="job_already_running">Another processing task is currently running.</string>
+    <string name="delete_collection_confirm">Delete this collection and unassign its items?</string>
+    <string name="sticker_spec_ok">Ready for WhatsApp (512 × 512, ≤500 KB)</string>
 </resources>

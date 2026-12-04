@@ -1,6 +1,7 @@
 package com.reelkit.app
 
 import com.reelkit.app.links.*
+import java.net.InetAddress
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -44,5 +45,26 @@ class PlatformPolicyGuardTest {
             assertEquals(it, LinkCheckResult.Invalid, PlatformPolicyGuard.check(it))
         }
         assertEquals("https://example.org/a.mp4", PlatformPolicyGuard.extractFirstUrl("Watch (https://example.org/a.mp4)."))
+    }
+
+    @Test fun rejectsCleartextAndInternalSsrfTargets() {
+        listOf(
+            "http://example.org/a.mp4",
+            "https://localhost/a.mp4",
+            "https://sub.localhost/a.mp4",
+            "https://127.0.0.1/a.mp4",
+            "https://10.0.0.1/a.mp4",
+            "https://172.16.0.1/a.mp4",
+            "https://192.168.1.1/a.mp4",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[::1]/a.mp4",
+        ).forEach { url ->
+            assertEquals(url, LinkCheckResult.Invalid, PlatformPolicyGuard.check(url))
+        }
+        assertFalse(PlatformPolicyGuard.isSafePublicInetAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))))
+        assertFalse(PlatformPolicyGuard.isSafePublicInetAddress(InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1))))
+        assertFalse(PlatformPolicyGuard.isSafePublicInetAddress(InetAddress.getByAddress(byteArrayOf(169.toByte(), 254.toByte(), 169.toByte(), 254.toByte()))))
+        assertFalse(PlatformPolicyGuard.isSafePublicInetAddress(InetAddress.getByAddress(byteArrayOf(100, 64, 0, 1))))
+        assertTrue(PlatformPolicyGuard.isSafePublicInetAddress(InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))))
     }
 }

@@ -3,6 +3,7 @@ package com.reelkit.app
 import com.reelkit.app.vault.VaultCrypto
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import javax.crypto.AEADBadTagException
 import javax.crypto.spec.SecretKeySpec
 import org.junit.Assert.*
@@ -43,5 +44,34 @@ class VaultCryptoTest {
         val chunkRecordBytes = 1 + 12 + 1 + 4 + VaultCrypto.CHUNK_SIZE + 16
         val truncatedOnChunkBoundary = full.copyOf(8 + chunkRecordBytes)
         assertThrows(AEADBadTagException::class.java) { decrypt(truncatedOnChunkBoundary) }
+    }
+
+    @Test fun streamingEncryptFileMatchesInMemoryAndDeletesPartialOnFailure() {
+        val payload = ByteArray(2 * VaultCrypto.CHUNK_SIZE + 123) { (it * 13).toByte() }
+        val outFile = kotlin.io.path.createTempFile("vault_stream_", ".rkv").toFile()
+        try {
+            val count = VaultCrypto.encrypt(ByteArrayInputStream(payload), outFile, key)
+            assertEquals(payload.size.toLong(), count)
+            assertArrayEquals(payload, decrypt(outFile.readBytes()))
+
+            val brokenStream = object : java.io.InputStream() {
+                private var readSoFar = 0
+                override fun read(): Int {
+                    if (readSoFar++ >= 1024) throw java.io.IOException("simulated stream failure")
+                    return 7
+                }
+            }
+            val partial = File(outFile.parentFile, "partial_${System.nanoTime()}.rkv")
+            try {
+                assertThrows(java.io.IOException::class.java) {
+                    VaultCrypto.encrypt(brokenStream, partial, key)
+                }
+                assertFalse(partial.exists())
+            } finally {
+                partial.delete()
+            }
+        } finally {
+            outFile.delete()
+        }
     }
 }

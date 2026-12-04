@@ -332,7 +332,7 @@ class ReelKitEndToEndEnginesTest {
         private lateinit var fixtures: TestMediaSynthesizer.Fixtures
         @JvmStatic @BeforeClass fun synthesize() {
             context = InstrumentationRegistry.getInstrumentation().targetContext
-            root = File(context.cacheDir, "reelkit_e2e_${UUID.randomUUID()}").apply { mkdirs() }
+            root = File(context.cacheDir, "share/reelkit_e2e_${UUID.randomUUID()}").apply { mkdirs() }
             try { fixtures = TestMediaSynthesizer.create(context, File(root, "fixtures")) }
             catch (failure: Throwable) { root.deleteRecursively(); throw failure }
         }

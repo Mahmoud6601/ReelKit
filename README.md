@@ -1,15 +1,48 @@
-# ReelKit Android Workspace
+# ReelKit
 
-This is a lightweight Android workspace baseline. The host toolchain is installed outside the repository:
+**ReelKit** is a native Android studio built with Kotlin and Jetpack Compose for video editing, WhatsApp status & sticker workflows, voice/audiogram tools, public link saving (excluding YouTube), and an AES-256-GCM encrypted private media vault — with full English (LTR) and Arabic (RTL) localization and Porcelain Light / Obsidian Dark themes.
 
-- Temurin JDK 21: D:\Android\jdk-21
-- Android SDK (ANDROID_HOME and ANDROID_SDK_ROOT): D:\Android\Sdk
-- Android CLI: C:\Users\mahmoud.saleh\AppData\AndroidCLI\android.exe
-- Official SDK ADB: D:\Android\Sdk\platform-tools\adb.exe
-- MuMu Player: 127.0.0.1:16384 (Android 15 / API 35, x86_64)
+## Features
 
-Run powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-env.ps1 before building to check the JDK, SDK components, command-line tools, and connected devices. Run powershell -NoProfile -ExecutionPolicy Bypass -File scripts/connect-mumu.ps1 to connect to MuMu using the official SDK ADB.
+- **Video & Reels Studio**
+  - **Video Compressor:** WhatsApp (`<= 15 MB`), Space Saver, and Custom target sizing via Media3 H.264/AAC encoding with frame-rate adaptation and automatic size verification.
+  - **Audio Extractor:** Trim and extract audio tracks to M4A (AAC) or MP3.
+  - **Vertical Blur (9:16):** Reframe landscape videos onto blurred video, solid dark, or gradient backgrounds.
+  - **Quick Edit:** Mute audio, replace audio track, or adjust playback speed (`0.5x`–`2.0x`).
+  - **Frame Grabber:** Scrub frame-by-frame and export PNG/JPEG snapshots.
+- **WhatsApp Tools**
+  - **Status Splitter:** Split long videos into 30s/60s or custom status segments using keyframe copy with automatic Media3 fallback.
+  - **Status Saver:** Browse, preview, save, and share WhatsApp / WhatsApp Business / custom status folders via Android SAF.
+  - **Sticker Maker:** Create animated WebP sticker packs (`512x512`, `<= 500 KB`) and export directly to WhatsApp.
+- **Voice & Link Studio**
+  - **Voice Tools & Audiogram:** Merge audio clips, convert formats, and render 9:16 / 1:1 waveform audiograms.
+  - **Link Saver:** Check and download supported direct or public social media videos (YouTube domains strictly blocked).
+- **Library & Private Vault**
+  - Searchable Room library with collections and tags.
+  - Streaming **AES-256-GCM** encrypted Private Vault guarded by a 6-digit PBKDF2 PIN, 3 recovery security questions with attempt rate-limiting, Android Biometric unlock, and `FLAG_SECURE` screen protection.
 
-For a physical Android phone, enable Developer options by tapping **Build number** seven times in **Settings > About phone**, then open **Settings > Developer options**, turn on **USB debugging**, connect with a data-capable USB cable, and accept the debugging authorization prompt on the phone.
+## Requirements
 
-Use Neon to work in this repository and Codex to plan, implement, and review changes. Keep the workspace checks handy, make focused edits, and verify toolchain readiness before Android builds.
+- **JDK 21** (e.g., Eclipse Temurin 21)
+- **Android SDK** (`compileSdk 36`, `targetSdk 35`, `minSdk 26`)
+
+Set `JAVA_HOME` to your JDK 21 installation and `ANDROID_HOME` / `ANDROID_SDK_ROOT` to your Android SDK location (or define `sdk.dir` in `local.properties`).
+
+## Build & Test
+
+```bash
+# Run JVM unit tests
+./gradlew testDebugUnitTest
+
+# Run Android Lint
+./gradlew lintDebug
+
+# Build Debug APK
+./gradlew assembleDebug
+
+# Build Minified Release APK
+./gradlew assembleRelease
+
+# Run instrumented E2E and Compose navigation tests (requires a connected device or emulator)
+./gradlew connectedDebugAndroidTest
+```

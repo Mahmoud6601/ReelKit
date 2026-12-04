@@ -119,18 +119,23 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                 }
                 video?.let { VideoPlayerCard(it) }
                 Text(stringResource(R.string.sticker_trim, startMs / 1000, endMs / 1000))
+                val maxStart = (durationMs - 1_000L).coerceAtLeast(0L)
+                val endLower = (startMs + 1_000L).coerceAtMost(durationMs)
+                val endUpper = maxOf(endLower.toFloat() + 100f, minOf(durationMs, startMs + 5_000L).coerceAtLeast(1_000L).toFloat())
                 Slider(
-                    value = startMs.toFloat(),
+                    value = startMs.toFloat().coerceIn(0f, maxOf(1f, maxStart.toFloat())),
+                    enabled = maxStart > 0L,
                     onValueChange = {
-                        startMs = it.toLong().coerceAtMost((durationMs - 1_000L).coerceAtLeast(0))
-                        endMs = endMs.coerceIn((startMs + 1_000L).coerceAtMost(durationMs), minOf(durationMs, startMs + 5_000L))
+                        startMs = it.toLong().coerceAtMost(maxStart)
+                        endMs = endMs.coerceIn((startMs + 1_000L).coerceAtMost(durationMs), maxOf(durationMs, startMs + 1_000L).coerceAtMost(startMs + 5_000L))
                     },
-                    valueRange = 0f..(durationMs - 1_000L).coerceAtLeast(0L).toFloat(),
+                    valueRange = 0f..maxOf(1f, maxStart.toFloat()),
                 )
                 Slider(
-                    value = endMs.toFloat(),
-                    onValueChange = { endMs = it.toLong().coerceIn((startMs + 1_000L).coerceAtMost(durationMs), minOf(durationMs, startMs + 5_000L)) },
-                    valueRange = (startMs + 1_000L).coerceAtMost(durationMs).toFloat()..minOf(durationMs, startMs + 5_000L).coerceAtLeast(1_000L).toFloat(),
+                    value = endMs.toFloat().coerceIn(endLower.toFloat(), endUpper),
+                    enabled = durationMs > 1_000L,
+                    onValueChange = { endMs = it.toLong().coerceIn(endLower, minOf(durationMs, startMs + 5_000L).coerceAtLeast(endLower)) },
+                    valueRange = endLower.toFloat()..endUpper,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.crop_fit), modifier = Modifier.weight(1f))
@@ -184,6 +189,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                     Button(
                         enabled = !busy && video != null && items.size < 30,
                         onClick = {
+                            val sourceVideo = video ?: return@Button
                             scope.launch {
                                 busy = true
                                 message = null
@@ -191,9 +197,9 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                     val output = File(context.cacheDir, "sticker_${System.currentTimeMillis()}.webp")
                                     val tray = File(context.cacheDir, "tray_${System.currentTimeMillis()}.png")
                                     val made = withContext(Dispatchers.IO) {
-                                        val validation = MediaValidator.inspect(context, video!!)
+                                        val validation = MediaValidator.inspect(context, sourceVideo)
                                         require(validation is MediaValidationResult.Valid && validation.info.hasVideo) { context.getString(R.string.media_unreadable) }
-                                        AnimatedWebPEncoder.encode(context, video!!, output, tray, startMs, endMs, fit, caption)
+                                        AnimatedWebPEncoder.encode(context, sourceVideo, output, tray, startMs, endMs, fit, caption)
                                     }
                                     repository.add(selected.identifier, made.sticker, trayImage = made.tray)
                                     tray.delete()
@@ -224,6 +230,11 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                         AsyncImage(model = made.sticker, contentDescription = null, modifier = Modifier.size(84.dp))
                         Column {
                             Text(stringResource(R.string.sticker_result_meta, made.sticker.length() / 1024, made.fps))
+                            Text(
+                                stringResource(R.string.sticker_spec_ok),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = { MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, made.sticker), "image/webp") }) {
                                     Text(stringResource(R.string.share))

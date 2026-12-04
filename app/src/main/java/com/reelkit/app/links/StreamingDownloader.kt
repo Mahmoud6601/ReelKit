@@ -17,13 +17,20 @@ data class DownloadProgress(val bytesRead: Long, val totalBytes: Long, val perce
 class StreamingDownloader {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(120, TimeUnit.SECONDS)
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
         .build()
 
     fun download(url: String, output: File): Flow<DownloadProgress> = flow {
-        if (PlatformPolicyGuard.isBlockedUrl(url)) throw SecurityException("YouTube links are blocked by policy")
+        when (PlatformPolicyGuard.check(url)) {
+            LinkCheckResult.BlockedYouTube -> throw SecurityException("YouTube links are blocked by policy")
+            LinkCheckResult.Invalid -> throw SecurityException("Unsafe or unsupported URL")
+            is LinkCheckResult.Allowed -> Unit
+        }
         output.parentFile?.mkdirs()
+        val partFile = File(output.parentFile, "${output.name}.part")
+        partFile.delete()
         try {
             val request = Request.Builder()
                 .url(url)
@@ -31,26 +38,42 @@ class StreamingDownloader {
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
+                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                if (contentType.startsWith("text/html") || contentType.startsWith("application/xhtml")) {
+                    error("URL did not return direct media")
+                }
                 val body = response.body ?: error("Empty response")
                 val total = body.contentLength().coerceAtLeast(0L)
+                if (total > MAX_DOWNLOAD_BYTES) error("File exceeds 500 MB limit")
                 var done = 0L
                 body.byteStream().use { input ->
-                    FileOutputStream(output).use { sink ->
+                    FileOutputStream(partFile).use { sink ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
                             currentCoroutineContext().ensureActive()
                             val count = input.read(buffer)
                             if (count < 0) break
-                            sink.write(buffer, 0, count)
                             done += count
+                            if (done > MAX_DOWNLOAD_BYTES) error("Download exceeded 500 MB limit")
+                            sink.write(buffer, 0, count)
                             emit(DownloadProgress(done, total, if (total > 0) (done * 100 / total).toInt() else null))
                         }
                     }
                 }
             }
+            output.delete()
+            if (!partFile.renameTo(output)) {
+                partFile.copyTo(output, overwrite = true)
+                partFile.delete()
+            }
         } catch (t: Throwable) {
+            partFile.delete()
             output.delete()
             throw t
         }
     }.flowOn(Dispatchers.IO)
+
+    companion object {
+        private const val MAX_DOWNLOAD_BYTES = 500L * 1024 * 1024
+    }
 }

@@ -40,6 +40,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -68,8 +71,16 @@ fun VideoPlayerCard(
     var position by remember(uri) { mutableLongStateOf(0L) }
     var duration by remember(uri) { mutableLongStateOf(0L) }
 
-    DisposableEffect(player) {
-        onDispose { player.release() }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, player) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) player.pause()
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            player.release()
+        }
     }
 
     LaunchedEffect(player, seekToMs, seekTrigger) {
@@ -122,6 +133,9 @@ fun VideoPlayerCard(
                             this.player = player
                             useController = false
                         }
+                    },
+                    update = { view ->
+                        if (view.player !== player) view.player = player
                     },
                     modifier = Modifier.fillMaxWidth().height(206.dp),
                 )

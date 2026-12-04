@@ -43,6 +43,33 @@ object VaultCrypto {
 
     fun encrypt(input: File, output: File) = encrypt(input, output, masterKey())
 
+    fun encrypt(input: InputStream, output: File, key: SecretKey = masterKey()): Long {
+        var totalRead = 0L
+        val counting = object : InputStream() {
+            override fun read(): Int {
+                val b = input.read()
+                if (b >= 0) totalRead++
+                return b
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                val n = input.read(b, off, len)
+                if (n > 0) totalRead += n
+                return n
+            }
+
+            override fun close() = input.close()
+        }
+        try {
+            output.parentFile?.mkdirs()
+            output.outputStream().use { encrypt(counting, it, key) }
+            return totalRead
+        } catch (t: Throwable) {
+            output.delete()
+            throw t
+        }
+    }
+
     fun encrypt(input: File, output: File, key: SecretKey) {
         try {
             input.inputStream().use { source -> output.outputStream().use { encrypt(source, it, key) } }

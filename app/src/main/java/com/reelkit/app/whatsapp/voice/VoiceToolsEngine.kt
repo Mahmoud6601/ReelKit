@@ -14,6 +14,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.TextPaint
+import android.text.TextUtils
 import android.view.Surface
 import com.reelkit.app.tools.AudioTranscoder
 import com.reelkit.app.tools.Media3Export
@@ -100,7 +102,7 @@ object AudiogramRenderer {
         val retriever = MediaMetadataRetriever()
         val duration = try {
             retriever.setDataSource(context, uri)
-            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 1_000L).coerceAtLeast(1L)
+            (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 1_000L).coerceIn(1_000L, 180_000L)
         } finally {
             retriever.release()
         }
@@ -139,9 +141,14 @@ object AudiogramRenderer {
             shader = LinearGradient(0f, 0f, width.toFloat(), height.toFloat(), colors[0], colors[1], Shader.TileMode.CLAMP)
         }
         val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xEEFFFFFF.toInt(); strokeWidth = 6f }
-        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 34f }
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 34f
+            textAlign = Paint.Align.CENTER
+        }
         val timePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xCCFFFFFF.toInt(); textSize = 24f }
         val safeTitle = title.ifBlank { "ReelKit" }
+        val displayTitle = TextUtils.ellipsize(safeTitle, TextPaint(titlePaint), width - 80f, TextUtils.TruncateAt.END).toString()
         val totalTimeText = "${duration / 60000}:${((duration / 1000) % 60).toString().padStart(2, '0')}"
 
         fun drainEncoder(waitForEos: Boolean) {
@@ -190,7 +197,7 @@ object AudiogramRenderer {
 
             for (i in 0 until frameCount) {
                 currentCoroutineContext().ensureActive()
-                val canvas = inputSurface.lockCanvas(null)
+                val canvas = inputSurface.lockCanvas(null) ?: error("Audiogram encoder surface unavailable")
                 try {
                     val t = i.toFloat() / frameCount
                     val ms = i * 1000L / fps
@@ -202,7 +209,7 @@ object AudiogramRenderer {
                         val h = (amp * height * 0.18f * pulse).coerceAtLeast(4f)
                         canvas.drawLine(x, base - h, x, base + h, barPaint)
                     }
-                    canvas.drawText(safeTitle, 40f, 80f, titlePaint)
+                    canvas.drawText(displayTitle, width / 2f, 80f, titlePaint)
                     canvas.drawText(
                         "${ms / 60000}:${((ms / 1000) % 60).toString().padStart(2, '0')} / $totalTimeText",
                         40f,

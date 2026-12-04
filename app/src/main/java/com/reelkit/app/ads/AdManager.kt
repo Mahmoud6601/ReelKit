@@ -204,6 +204,10 @@ object AdManager {
         preloadedInterstitial = null
         suspendCancellableCoroutine { continuation ->
             ad!!.fullScreenContentCallback = object : FullScreenContentCallback() {
+                override fun onAdShowedFullScreenContent() {
+                    CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(now) }
+                }
+
                 override fun onAdDismissedFullScreenContent() {
                     preloadInterstitial(activity)
                     if (continuation.isActive) continuation.resume(true)
@@ -214,7 +218,7 @@ object AdManager {
                     if (continuation.isActive) continuation.resume(false)
                 }
             }
-            CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(now) }
+            continuation.invokeOnCancellation { ad.fullScreenContentCallback = null }
             ad.show(activity)
         }
     }

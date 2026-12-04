@@ -11,6 +11,9 @@ import android.graphics.Typeface
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
+import androidx.core.graphics.withTranslation
 import com.reelkit.app.BuildConfig
 import com.reelkit.app.R
 import com.reelkit.app.data.db.ReelKitDatabase
@@ -69,8 +72,8 @@ object AnimatedWebPEncoder {
     fun encodeTrayPng(poster: Bitmap, tray: File) {
         tray.parentFile?.mkdirs()
         for (size in listOf(96, 80, 64)) {
-            val scaled = Bitmap.createScaledBitmap(poster, size, size, true)
-            val canvas96 = if (size == 96) scaled else Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).also { out ->
+            val scaled = poster.scale(size, size, true)
+            val canvas96 = if (size == 96) scaled else createBitmap(96, 96).also { out ->
                 val c = Canvas(out)
                 val off = (96f - size) * 0.5f
                 c.drawBitmap(scaled, off, off, Paint(Paint.ANTI_ALIAS_FLAG))
@@ -90,7 +93,7 @@ object AnimatedWebPEncoder {
     internal fun createStarterAnimatedWebP(output: File, color: Int) {
         val colors = listOf(color, (color and 0x00FFFFFF) or 0xCC000000.toInt())
         val frames = colors.map { c ->
-            val bitmap = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888).apply { eraseColor(c) }
+            val bitmap = createBitmap(512, 512).apply { eraseColor(c) }
             val encoded = ByteArrayOutputStream().also { bitmap.compress(webpFormat(), 75, it) }.toByteArray()
             bitmap.recycle()
             parseChunks(encoded)
@@ -100,7 +103,7 @@ object AnimatedWebPEncoder {
     }
 
     private fun render(source: Bitmap, fit: Boolean, caption: String): Bitmap {
-        val out = Bitmap.createBitmap(512, 512, Bitmap.Config.ARGB_8888)
+        val out = createBitmap(512, 512)
         val canvas = Canvas(out)
         canvas.drawColor(android.graphics.Color.TRANSPARENT)
         val scale = if (fit) minOf(512f / source.width, 512f / source.height) else maxOf(512f / source.width, 512f / source.height)
@@ -123,10 +126,9 @@ object AnimatedWebPEncoder {
             val top = (512 - text.height - 24).coerceAtLeast(0)
             val pill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xBB000000.toInt() }
             canvas.drawRoundRect(16f, top.toFloat(), 496f, (top + text.height + 16).toFloat(), 24f, 24f, pill)
-            canvas.save()
-            canvas.translate(28f, (top + 8).toFloat())
-            text.draw(canvas)
-            canvas.restore()
+            canvas.withTranslation(28f, (top + 8).toFloat()) {
+                text.draw(this)
+            }
         }
         return out
     }
@@ -209,7 +211,7 @@ class StickerPackRepository(private val context: Context, private val db: ReelKi
         val id = "reelkit_${System.currentTimeMillis()}"
         val folder = File(context.filesDir, "stickers/$id").apply { mkdirs() }
         val tray = File(folder, "tray.png")
-        val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF6C5CE7.toInt()) }
+        val bitmap = createBitmap(96, 96).apply { eraseColor(0xFF6C5CE7.toInt()) }
         try {
             AnimatedWebPEncoder.encodeTrayPng(bitmap, tray)
         } finally {
@@ -219,6 +221,7 @@ class StickerPackRepository(private val context: Context, private val db: ReelKi
     }
 
     suspend fun add(id: String, source: File, emoji: String = "😀", trayImage: File? = null) {
+        require(db.stickerDao().items(id).first().size < 30) { "Sticker packs can contain at most 30 stickers" }
         val folder = File(context.filesDir, "stickers/$id").canonicalFile
         folder.mkdirs()
         val target = File(folder, source.name).canonicalFile
@@ -233,7 +236,6 @@ class StickerPackRepository(private val context: Context, private val db: ReelKi
                 }
             }
         }
-        require(db.stickerDao().items(id).first().size < 30) { "Sticker packs can contain at most 30 stickers" }
         db.stickerDao().addSticker(StickerItemEntity(packIdentifier = id, uriString = target.absolutePath, emoji = emoji))
     }
 
