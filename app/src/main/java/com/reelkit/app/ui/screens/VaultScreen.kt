@@ -345,7 +345,10 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                             TextButton(onClick = {
                                 showResetConfirm = false
                                 scope.launch {
-                                    withContext(Dispatchers.IO) { File(context.filesDir, "vault").deleteRecursively() }
+                                    withContext(Dispatchers.IO) {
+                                        File(context.filesDir, "vault").deleteRecursively()
+                                        VaultCrypto.deleteAuthKey()
+                                    }
                                     container.database.mediaDao().deleteVaultItems()
                                     container.preferences.clearVaultAll()
                                     unlocked = false
@@ -838,45 +841,53 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                 item = item,
                                 onPreview = {
                                     scope.launch {
-                                        runWithVaultKey {
-                                            val encrypted = item.filePath?.let(::File)?.takeIf { it.isFile }
-                                                ?: error(context.getString(R.string.read_media_failed))
-                                            val temp = withContext(Dispatchers.IO) {
-                                                val fallbackExt = defaultExtensionFor(item.mediaType)
-                                                val decryptedName = encrypted.nameWithoutExtension.ifBlank { "item_${item.id}.$fallbackExt" }
-                                                File(context.cacheDir, "vault_play/$decryptedName").also { out ->
-                                                    out.parentFile?.mkdirs()
-                                                    VaultCrypto.decrypt(encrypted, out, context)
+                                        runCatching {
+                                            error = null
+                                            runWithVaultKey {
+                                                val encrypted = item.filePath?.let(::File)?.takeIf { it.isFile }
+                                                    ?: error(context.getString(R.string.read_media_failed))
+                                                val expectedSize = item.sizeBytes.takeIf { it > 0L }
+                                                val temp = withContext(Dispatchers.IO) {
+                                                    val fallbackExt = defaultExtensionFor(item.mediaType)
+                                                    val decryptedName = encrypted.nameWithoutExtension.ifBlank { "item_${item.id}.$fallbackExt" }
+                                                    File(context.cacheDir, "vault_play/$decryptedName").also { out ->
+                                                        out.parentFile?.mkdirs()
+                                                        VaultCrypto.decrypt(encrypted, out, context, expectedPlainSize = expectedSize)
+                                                    }
                                                 }
+                                                opened = temp
                                             }
-                                            opened = temp
-                                        }
+                                        }.onFailure { error = it.message }
                                     }
                                 },
                                 onRestore = {
                                     scope.launch {
-                                        runWithVaultKey {
-                                            val encrypted = item.filePath?.let(::File)?.takeIf { it.isFile }
-                                                ?: error(context.getString(R.string.read_media_failed))
-                                            withContext(Dispatchers.IO) {
-                                                val fallbackExt = defaultExtensionFor(item.mediaType)
-                                                val rawName = encrypted.nameWithoutExtension.ifBlank { "restore_${item.id}.$fallbackExt" }
-                                                val decryptedName = rawName.replace(Regex("^\\d{10,}_"), "").ifBlank { "restore_${item.id}.$fallbackExt" }
-                                                val temp = File(context.cacheDir, "restore/$decryptedName").also { it.parentFile?.mkdirs() }
-                                                try {
-                                                    VaultCrypto.decrypt(encrypted, temp, context)
-                                                    val kind = when (item.mediaType) {
-                                                        MediaType.AUDIO -> SavedMediaKind.AUDIO
-                                                        MediaType.IMAGE, MediaType.STICKER -> SavedMediaKind.IMAGE
-                                                        MediaType.VIDEO -> SavedMediaKind.VIDEO
+                                        runCatching {
+                                            error = null
+                                            runWithVaultKey {
+                                                val encrypted = item.filePath?.let(::File)?.takeIf { it.isFile }
+                                                    ?: error(context.getString(R.string.read_media_failed))
+                                                val expectedSize = item.sizeBytes.takeIf { it > 0L }
+                                                withContext(Dispatchers.IO) {
+                                                    val fallbackExt = defaultExtensionFor(item.mediaType)
+                                                    val rawName = encrypted.nameWithoutExtension.ifBlank { "restore_${item.id}.$fallbackExt" }
+                                                    val decryptedName = rawName.replace(Regex("^\\d{10,}_"), "").ifBlank { "restore_${item.id}.$fallbackExt" }
+                                                    val temp = File(context.cacheDir, "restore/$decryptedName").also { it.parentFile?.mkdirs() }
+                                                    try {
+                                                        VaultCrypto.decrypt(encrypted, temp, context, expectedPlainSize = expectedSize)
+                                                        val kind = when (item.mediaType) {
+                                                            MediaType.AUDIO -> SavedMediaKind.AUDIO
+                                                            MediaType.IMAGE, MediaType.STICKER -> SavedMediaKind.IMAGE
+                                                            MediaType.VIDEO -> SavedMediaKind.VIDEO
+                                                        }
+                                                        MediaStoreSaver.save(context, temp, kind, "vault_restore")
+                                                    } finally {
+                                                        temp.delete()
                                                     }
-                                                    MediaStoreSaver.save(context, temp, kind, "vault_restore")
-                                                } finally {
-                                                    temp.delete()
                                                 }
+                                                snackbarHostState.showSnackbar(context.getString(R.string.restored_to_gallery))
                                             }
-                                            snackbarHostState.showSnackbar(context.getString(R.string.restored_to_gallery))
-                                        }
+                                        }.onFailure { error = it.message }
                                     }
                                 },
                                 onDelete = {

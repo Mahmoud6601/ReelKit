@@ -8,6 +8,7 @@ import android.security.keystore.KeyProperties
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.UserNotAuthenticatedException
 import android.util.Log
+import com.reelkit.app.data.prefs.UserPreferencesRepository
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -63,12 +64,8 @@ object VaultCrypto {
         return generator.generateKey()
     }
 
-    private fun authBoundMasterKey(forceRecreate: Boolean = false): SecretKey {
-        if (forceRecreate) {
-            runCatching { keyStore().deleteEntry(AUTH_ALIAS) }
-        } else {
-            existingKey(AUTH_ALIAS)?.let { return it }
-        }
+    private fun authBoundMasterKey(): SecretKey {
+        existingKey(AUTH_ALIAS)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         val builder = KeyGenParameterSpec.Builder(
             AUTH_ALIAS,
@@ -91,19 +88,56 @@ object VaultCrypto {
         return generator.generateKey()
     }
 
+    /** Deletes the auth-bound Keystore entry during an explicit user-triggered Vault reset. */
+    fun deleteAuthKey() {
+        runCatching { keyStore().deleteEntry(AUTH_ALIAS) }
+            .onFailure { t -> runCatching { Log.w("VaultCrypto", "Failed to delete vault auth key", t) } }
+    }
+
+    internal fun resolveSecureEncryptKey(
+        isMarkerSet: () -> Boolean,
+        setMarker: () -> Unit,
+        getAuthKey: () -> SecretKey,
+        probeAuthKey: (SecretKey) -> Unit,
+        isUserAuthRequired: (Throwable) -> Boolean = { findUserNotAuthenticated(it) != null },
+        isInvalidated: (Throwable) -> Boolean = { isKeyInvalidated(it) },
+    ): SecretKey {
+        if (isMarkerSet()) {
+            throw VaultKeyInvalidatedException()
+        }
+        val auth = try {
+            getAuthKey()
+        } catch (t: Throwable) {
+            if (isUserAuthRequired(t)) throw (findUserNotAuthenticated(t) ?: t)
+            if (isInvalidated(t)) {
+                setMarker()
+                throw VaultKeyInvalidatedException(t)
+            }
+            runCatching { Log.w("VaultCrypto", "Failed to acquire auth-bound vault key on secure device", t) }
+            throw t
+        }
+        return try {
+            probeAuthKey(auth)
+            auth
+        } catch (t: Throwable) {
+            if (isUserAuthRequired(t)) throw (findUserNotAuthenticated(t) ?: t)
+            if (isInvalidated(t)) {
+                setMarker()
+                throw VaultKeyInvalidatedException(t)
+            }
+            runCatching { Log.w("VaultCrypto", "Auth-bound vault key probe failed on secure device", t) }
+            throw t
+        }
+    }
+
     private fun masterKeyForEncrypt(context: Context? = null): SecretKey {
         if (context != null && isDeviceSecure(context)) {
-            val auth = runCatching { authBoundMasterKey() }.getOrNull()
-            if (auth != null) {
-                return try {
-                    Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, auth)
-                    auth
-                } catch (_: KeyPermanentlyInvalidatedException) {
-                    runCatching { authBoundMasterKey(forceRecreate = true) }.getOrElse { legacyMasterKey() }
-                } catch (unauth: UserNotAuthenticatedException) {
-                    throw unauth
-                }
-            }
+            return resolveSecureEncryptKey(
+                isMarkerSet = { UserPreferencesRepository.isVaultAuthKeyInvalidatedBlocking(context) },
+                setMarker = { UserPreferencesRepository.markVaultAuthKeyInvalidatedBlocking(context) },
+                getAuthKey = { authBoundMasterKey() },
+                probeAuthKey = { key -> Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, key) },
+            )
         }
         return legacyMasterKey()
     }
@@ -186,52 +220,98 @@ object VaultCrypto {
         }
     }
 
-    fun isKeyInvalidated(t: Throwable): Boolean =
-        t is VaultKeyInvalidatedException ||
-            t is KeyPermanentlyInvalidatedException ||
-            t.cause is KeyPermanentlyInvalidatedException ||
-            t.cause is VaultKeyInvalidatedException
+    fun isKeyInvalidated(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        var hops = 0
+        while (cur != null && hops < 8) {
+            if (cur is VaultKeyInvalidatedException || cur is KeyPermanentlyInvalidatedException) return true
+            cur = cur.cause
+            hops++
+        }
+        return false
+    }
 
-    fun decrypt(input: File, output: File, context: Context? = null) {
-        val deviceSecure = context != null && isDeviceSecure(context)
-        val authKey = if (deviceSecure) runCatching { authBoundMasterKey() }.getOrNull() else existingKey(AUTH_ALIAS)
-        val legacyKey = existingKey(ALIAS)
-        val candidates = buildList {
-            if (authKey != null) add(authKey to true)
-            if (legacyKey != null) add(legacyKey to false)
-        }.ifEmpty { listOf(legacyMasterKey() to false) }
+    private fun findUserNotAuthenticated(t: Throwable): UserNotAuthenticatedException? {
+        var cur: Throwable? = t
+        var hops = 0
+        while (cur != null && hops < 8) {
+            if (cur is UserNotAuthenticatedException) return cur
+            cur = cur.cause
+            hops++
+        }
+        return null
+    }
 
+    internal data class DecryptCandidate(val key: SecretKey, val isAuthBound: Boolean)
+
+    internal fun decryptWithCandidates(
+        candidates: List<DecryptCandidate>,
+        isMarkerSet: () -> Boolean,
+        setMarker: () -> Unit,
+        attemptDecrypt: (DecryptCandidate) -> Unit,
+        isUserAuthRequired: (Throwable) -> Boolean = { findUserNotAuthenticated(it) != null },
+        isInvalidated: (Throwable) -> Boolean = { isKeyInvalidated(it) },
+    ): DecryptCandidate {
         var lastError: Throwable? = null
         var invalidatedError: Throwable? = null
-        for ((candidateKey, isAuthCandidate) in candidates) {
+        for (candidate in candidates) {
             try {
-                val wasV1 = decryptAndUpgradeV1(input, output, candidateKey)
-                // If decrypted under legacy key on a secure device, transparently migrate file to auth-bound key as V2.
-                if (!isAuthCandidate && deviceSecure && authKey != null) {
-                    reencryptAtomically(output, input, authKey)
-                } else if (wasV1) {
-                    // Already upgraded inside decryptAndUpgradeV1.
-                }
-                return
-            } catch (e: UserNotAuthenticatedException) {
-                throw e
+                attemptDecrypt(candidate)
+                return candidate
             } catch (t: Throwable) {
-                if (isAuthCandidate && isKeyInvalidated(t)) {
+                if (isUserAuthRequired(t)) throw (findUserNotAuthenticated(t) ?: t)
+                if (candidate.isAuthBound && isInvalidated(t)) {
                     invalidatedError = t
-                    continue
+                    setMarker()
+                } else {
+                    lastError = t
                 }
-                lastError = t
-                if (!isAuthFailed(t)) throw t
             }
         }
-        if (invalidatedError != null) {
-            throw VaultKeyInvalidatedException(invalidatedError)
+        if (invalidatedError != null || isMarkerSet()) {
+            throw VaultKeyInvalidatedException(invalidatedError ?: lastError)
         }
         throw lastError ?: AEADBadTagException("Unable to decrypt vault item")
     }
 
-    private fun isAuthFailed(t: Throwable): Boolean =
-        t is AEADBadTagException || t.cause is AEADBadTagException
+    fun decrypt(
+        input: File,
+        output: File,
+        context: Context? = null,
+        expectedPlainSize: Long? = null,
+    ) {
+        val deviceSecure = context != null && isDeviceSecure(context)
+        val authKey = existingKey(AUTH_ALIAS)
+        val legacyKey = existingKey(ALIAS)
+        val candidates = buildList {
+            if (authKey != null) add(DecryptCandidate(authKey, isAuthBound = true))
+            if (legacyKey != null) add(DecryptCandidate(legacyKey, isAuthBound = false))
+        }.ifEmpty { listOf(DecryptCandidate(legacyMasterKey(), isAuthBound = false)) }
+
+        val isMarkerSet: () -> Boolean = {
+            context != null && UserPreferencesRepository.isVaultAuthKeyInvalidatedBlocking(context)
+        }
+        val setMarker: () -> Unit = {
+            if (context != null) UserPreferencesRepository.markVaultAuthKeyInvalidatedBlocking(context)
+        }
+
+        val winner = decryptWithCandidates(
+            candidates = candidates,
+            isMarkerSet = isMarkerSet,
+            setMarker = setMarker,
+            attemptDecrypt = { candidate ->
+                decryptAndUpgradeV1(input, output, candidate.key, expectedPlainSize)
+            },
+        )
+        // If decrypted under legacy key on a secure device (and auth key is not invalidated),
+        // transparently migrate file to auth-bound key as V2.
+        if (!winner.isAuthBound && deviceSecure && !isMarkerSet()) {
+            val targetAuthKey = authKey ?: runCatching { authBoundMasterKey() }.getOrNull()
+            if (targetAuthKey != null) {
+                reencryptAtomically(output, input, targetAuthKey)
+            }
+        }
+    }
 
     fun decrypt(input: File, output: File, key: SecretKey) {
         try {
@@ -246,7 +326,12 @@ object VaultCrypto {
      * Decrypts [encryptedFile] to [output] and, when the stored format is V1, upgrades [encryptedFile]
      * in-place to V2 atomically. Returns true if the file was upgraded from V1.
      */
-    fun decryptAndUpgradeV1(encryptedFile: File, output: File, key: SecretKey): Boolean {
+    fun decryptAndUpgradeV1(
+        encryptedFile: File,
+        output: File,
+        key: SecretKey,
+        expectedPlainSize: Long? = null,
+    ): Boolean {
         val header = ByteArray(4)
         encryptedFile.inputStream().use { ins ->
             val read = ins.read(header)
@@ -254,6 +339,15 @@ object VaultCrypto {
         }
         val wasV1 = header.contentEquals(MAGIC_V1)
         decrypt(encryptedFile, output, key)
+        if (expectedPlainSize != null && expectedPlainSize > 0L) {
+            if (output.length() != expectedPlainSize) {
+                output.delete()
+                throw AEADBadTagException("Truncated vault file")
+            }
+        }
+        // When expectedPlainSize is null or <= 0 (legacy rows with unknown plaintext size),
+        // V1 chunk-boundary truncation is cryptographically undetectable from the file alone;
+        // preserve current behavior without requiring a DB migration.
         if (wasV1) {
             reencryptAtomically(output, encryptedFile, key)
         }

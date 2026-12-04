@@ -14,8 +14,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import javax.crypto.SecretKey
 
 private val Context.userPreferencesDataStore by preferencesDataStore("reelkit_prefs")
@@ -39,6 +41,7 @@ data class UserPreferences(
     val vaultQ3Hash: String? = null,
     val vaultQ3Salt: String? = null,
     val vaultCorrupted: Boolean = false,
+    val vaultAuthKeyInvalidated: Boolean = false,
     val whatsappTreeUri: String? = null,
     val whatsappBusinessTreeUri: String? = null,
     val customStatusTreeUri: String? = null,
@@ -115,6 +118,7 @@ class UserPreferencesRepository(private val context: Context) {
             vaultQ3Hash = decryptedMap[Keys.q3Hash],
             vaultQ3Salt = decryptedMap[Keys.q3Salt],
             vaultCorrupted = anyDecryptFailed || halfPin || halfRecovery,
+            vaultAuthKeyInvalidated = prefs[Keys.authKeyInvalidated] ?: false,
             whatsappTreeUri = prefs[Keys.whatsappTree],
             whatsappBusinessTreeUri = prefs[Keys.businessTree],
             customStatusTreeUri = prefs[Keys.customTree],
@@ -189,6 +193,7 @@ class UserPreferencesRepository(private val context: Context) {
         it.remove(Keys.q1Hash); it.remove(Keys.q1Salt)
         it.remove(Keys.q2Hash); it.remove(Keys.q2Salt)
         it.remove(Keys.q3Hash); it.remove(Keys.q3Salt)
+        it.remove(Keys.authKeyInvalidated)
     }
 
     suspend fun setWhatsAppTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.whatsappTree) else it[Keys.whatsappTree] = uri }
@@ -212,10 +217,27 @@ class UserPreferencesRepository(private val context: Context) {
         val q2Salt = stringPreferencesKey("vault_q2_salt")
         val q3Hash = stringPreferencesKey("vault_q3_hash")
         val q3Salt = stringPreferencesKey("vault_q3_salt")
+        val authKeyInvalidated = booleanPreferencesKey("vault_auth_key_invalidated")
         val whatsappTree = stringPreferencesKey("whatsapp_tree_uri")
         val businessTree = stringPreferencesKey("whatsapp_business_tree_uri")
         val customTree = stringPreferencesKey("custom_status_tree_uri")
         val interstitial = longPreferencesKey("last_interstitial_timestamp_ms")
         val audiogramThemes = stringSetPreferencesKey("unlocked_audiogram_themes")
+    }
+
+    companion object {
+        fun isVaultAuthKeyInvalidatedBlocking(context: Context): Boolean = runCatching {
+            runBlocking {
+                context.userPreferencesDataStore.data.first()[Keys.authKeyInvalidated] == true
+            }
+        }.getOrDefault(false)
+
+        fun markVaultAuthKeyInvalidatedBlocking(context: Context) {
+            runCatching {
+                runBlocking {
+                    context.userPreferencesDataStore.edit { it[Keys.authKeyInvalidated] = true }
+                }
+            }
+        }
     }
 }
