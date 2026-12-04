@@ -14,10 +14,45 @@ import java.util.concurrent.TimeUnit
 
 data class DownloadProgress(val bytesRead: Long, val totalBytes: Long, val percent: Int?)
 
+object MediaMagicValidator {
+    fun isRecognizableMedia(header: ByteArray, contentType: String?): Boolean {
+        if (header.isEmpty()) return false
+        val asciiPrefix = String(header, 0, minOf(header.size, 32), Charsets.US_ASCII).trimStart().lowercase()
+        if (asciiPrefix.startsWith("<html") ||
+            asciiPrefix.startsWith("<!doc") ||
+            asciiPrefix.startsWith("<?xml") ||
+            asciiPrefix.startsWith("<svg") ||
+            asciiPrefix.startsWith("{") ||
+            asciiPrefix.startsWith("[")
+        ) {
+            return false
+        }
+        val ftyp = header.size >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
+            header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
+        val ebml = header.size >= 4 && (header[0].toInt() and 0xFF) == 0x1A && (header[1].toInt() and 0xFF) == 0x45 &&
+            (header[2].toInt() and 0xFF) == 0xDF && (header[3].toInt() and 0xFF) == 0xA3
+        val id3 = header.size >= 3 && header[0] == 'I'.code.toByte() && header[1] == 'D'.code.toByte() && header[2] == '3'.code.toByte()
+        val mpegSync = header.size >= 2 && (header[0].toInt() and 0xFF) == 0xFF && (header[1].toInt() and 0xE0) == 0xE0
+        val ogg = header.size >= 4 && header[0] == 'O'.code.toByte() && header[1] == 'g'.code.toByte() &&
+            header[2] == 'g'.code.toByte() && header[3] == 'S'.code.toByte()
+        val riff = header.size >= 4 && header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() &&
+            header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte()
+        val flac = header.size >= 4 && header[0] == 'f'.code.toByte() && header[1] == 'L'.code.toByte() &&
+            header[2] == 'a'.code.toByte() && header[3] == 'C'.code.toByte()
+        val flv = header.size >= 3 && header[0] == 'F'.code.toByte() && header[1] == 'L'.code.toByte() && header[2] == 'V'.code.toByte()
+        val mpegTs = (header[0].toInt() and 0xFF) == 0x47
+        if (ftyp || ebml || id3 || mpegSync || ogg || riff || flac || flv || mpegTs) return true
+
+        val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        return mime.startsWith("video/") || mime.startsWith("audio/")
+    }
+}
+
 class StreamingDownloader {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .dns(ValidatedPublicDns)
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
         .build()
 
@@ -45,6 +80,9 @@ class StreamingDownloader {
                 val total = body.contentLength().coerceAtLeast(0L)
                 if (total > MAX_DOWNLOAD_BYTES) error("File exceeds 500 MB limit")
                 var done = 0L
+                val headerBuf = ByteArray(32)
+                var headerLen = 0
+                var magicVerified = false
                 body.byteStream().use { input ->
                     FileOutputStream(partFile).use { sink ->
                         val buffer = ByteArray(16 * 1024)
@@ -54,9 +92,25 @@ class StreamingDownloader {
                             if (count < 0) break
                             done += count
                             if (done > MAX_DOWNLOAD_BYTES) error("Download exceeded 500 MB limit")
+                            if (headerLen < headerBuf.size) {
+                                val take = minOf(count, headerBuf.size - headerLen)
+                                System.arraycopy(buffer, 0, headerBuf, headerLen, take)
+                                headerLen += take
+                                if (headerLen >= 12) {
+                                    check(MediaMagicValidator.isRecognizableMedia(headerBuf.copyOf(headerLen), contentType)) {
+                                        "Downloaded content is not recognizable media"
+                                    }
+                                    magicVerified = true
+                                }
+                            }
                             sink.write(buffer, 0, count)
                             emit(DownloadProgress(done, total, if (total > 0) (done * 100 / total).toInt() else null))
                         }
+                    }
+                }
+                if (!magicVerified) {
+                    check(headerLen > 0 && MediaMagicValidator.isRecognizableMedia(headerBuf.copyOf(headerLen), contentType)) {
+                        "Downloaded content is not recognizable media"
                     }
                 }
             }

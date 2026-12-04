@@ -67,4 +67,22 @@ class PlatformPolicyGuardTest {
         assertFalse(PlatformPolicyGuard.isSafePublicInetAddress(InetAddress.getByAddress(byteArrayOf(100, 64, 0, 1))))
         assertTrue(PlatformPolicyGuard.isSafePublicInetAddress(InetAddress.getByAddress(byteArrayOf(8, 8, 8, 8))))
     }
+
+    @Test fun rejectsEncodedDecimalHexOctalAndShorthandPrivateIps() {
+        listOf(
+            "https://2130706433/a.mp4",
+            "https://0x7f000001/a.mp4",
+            "https://0177.0.0.1/a.mp4",
+            "https://0x7f.0.0.1/a.mp4",
+            "https://127.1/a.mp4",
+            "https://10.1/a.mp4",
+            "https://192.168.1/a.mp4",
+            "https://[0:0:0:0:0:ffff:127.0.0.1]/a.mp4",
+        ).forEach { url ->
+            assertEquals(url, LinkCheckResult.Invalid, PlatformPolicyGuard.check(url))
+        }
+        assertThrows(SecurityException::class.java) {
+            PlatformPolicyGuard.validateHostDns("127.0.0.1")
+        }
+    }
 }

@@ -203,6 +203,63 @@ object AnimatedWebPEncoder {
     private fun webpFormat() = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
 }
 
+object StickerWebPValidator {
+    const val MAX_STICKER_BYTES = 512_000
+
+    fun isAnimatedWebP(bytes: ByteArray): Boolean {
+        if (bytes.size < 12 || String(bytes, 0, 4) != "RIFF" || String(bytes, 8, 4) != "WEBP") return false
+        var pos = 12
+        while (pos + 8 <= bytes.size) {
+            val type = String(bytes, pos, 4)
+            val size = ByteBuffer.wrap(bytes, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            if (size < 0 || pos + 8 + size > bytes.size) break
+            if (type == "ANIM") return true
+            if (type == "VP8X" && size >= 1 && (bytes[pos + 8].toInt() and 0x02) != 0) return true
+            pos += 8 + size + (size and 1)
+        }
+        return false
+    }
+
+    fun parseDimensions(bytes: ByteArray): Pair<Int, Int>? {
+        if (bytes.size < 12 || String(bytes, 0, 4) != "RIFF" || String(bytes, 8, 4) != "WEBP") return null
+        var pos = 12
+        while (pos + 8 <= bytes.size) {
+            val type = String(bytes, pos, 4)
+            val size = ByteBuffer.wrap(bytes, pos + 4, 4).order(ByteOrder.LITTLE_ENDIAN).int
+            if (size < 0 || pos + 8 + size > bytes.size) break
+            val p = pos + 8
+            if (type == "VP8X" && size >= 10) {
+                val w = 1 + ((bytes[p + 4].toInt() and 0xFF) or ((bytes[p + 5].toInt() and 0xFF) shl 8) or ((bytes[p + 6].toInt() and 0xFF) shl 16))
+                val h = 1 + ((bytes[p + 7].toInt() and 0xFF) or ((bytes[p + 8].toInt() and 0xFF) shl 8) or ((bytes[p + 9].toInt() and 0xFF) shl 16))
+                return w to h
+            } else if (type == "VP8 " && size >= 10 && (bytes[p + 3].toInt() and 0xFF) == 0x9D &&
+                (bytes[p + 4].toInt() and 0xFF) == 0x01 && (bytes[p + 5].toInt() and 0xFF) == 0x2A
+            ) {
+                val w = ((bytes[p + 6].toInt() and 0xFF) or ((bytes[p + 7].toInt() and 0x3F) shl 8))
+                val h = ((bytes[p + 8].toInt() and 0xFF) or ((bytes[p + 9].toInt() and 0x3F) shl 8))
+                return w to h
+            } else if (type == "VP8L" && size >= 5 && (bytes[p].toInt() and 0xFF) == 0x2F) {
+                val bits = (bytes[p + 1].toInt() and 0xFF) or
+                    ((bytes[p + 2].toInt() and 0xFF) shl 8) or
+                    ((bytes[p + 3].toInt() and 0xFF) shl 16) or
+                    ((bytes[p + 4].toInt() and 0xFF) shl 24)
+                val w = (bits and 0x3FFF) + 1
+                val h = ((bits ushr 14) and 0x3FFF) + 1
+                return w to h
+            }
+            pos += 8 + size + (size and 1)
+        }
+        return null
+    }
+
+    fun validate(bytes: ByteArray): String? {
+        if (bytes.size > MAX_STICKER_BYTES) return "Sticker exceeds 500 KB WhatsApp limit (${bytes.size} bytes)"
+        val dims = parseDimensions(bytes) ?: return "File is not a valid WebP sticker"
+        if (dims.first != 512 || dims.second != 512) return "Sticker must be 512x512 (got ${dims.first}x${dims.second})"
+        return null
+    }
+}
+
 class StickerPackRepository(private val context: Context, private val db: ReelKitDatabase) {
     val packs get() = db.stickerDao().packs()
     fun items(id: String) = db.stickerDao().items(id)
@@ -222,11 +279,15 @@ class StickerPackRepository(private val context: Context, private val db: ReelKi
 
     suspend fun add(id: String, source: File, emoji: String = "😀", trayImage: File? = null) {
         require(db.stickerDao().items(id).first().size < 30) { "Sticker packs can contain at most 30 stickers" }
+        require(source.isFile && source.extension.equals("webp", true)) { "Invalid sticker file" }
+        val bytes = source.readBytes()
+        StickerWebPValidator.validate(bytes)?.let { throw IllegalArgumentException(it) }
         val folder = File(context.filesDir, "stickers/$id").canonicalFile
         folder.mkdirs()
-        val target = File(folder, source.name).canonicalFile
-        require(target.parentFile == folder && source.extension.equals("webp", true))
-        source.copyTo(target, true)
+        val uniqueName = "sticker_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(8)}.webp"
+        val target = File(folder, uniqueName).canonicalFile
+        require(target.parentFile == folder)
+        target.writeBytes(bytes)
         if (trayImage != null && trayImage.isFile) {
             val packTray = File(folder, "tray.png")
             trayImage.copyTo(packTray, true)

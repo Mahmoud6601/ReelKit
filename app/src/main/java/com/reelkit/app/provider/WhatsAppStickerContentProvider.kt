@@ -20,7 +20,7 @@ class WhatsAppStickerContentProvider : ContentProvider() {
 
     private fun enforceCallerAllowed() {
         val ctx = context ?: throw SecurityException("Provider context unavailable")
-        val caller = callingPackage ?: return
+        val caller = callingPackage ?: throw SecurityException("Unknown sticker provider caller")
         val allowed = setOf(
             "com.whatsapp",
             "com.whatsapp.w4b",
@@ -53,8 +53,22 @@ class WhatsAppStickerContentProvider : ContentProvider() {
             val packs = if (requested != null) listOfNotNull(db.stickerDao().packSync(requested)) else db.stickerDao().packsSync()
             packs.forEach { p ->
                 val items = db.stickerDao().itemsSync(p.identifier)
-                val version = "${items.size}_${items.maxOfOrNull { it.id } ?: 0}"
-                val trayFileName = File(p.trayImageUri).name
+                val trayFile = File(p.trayImageUri)
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                digest.update("${trayFile.name}:${trayFile.length()}:${trayFile.lastModified()}|".toByteArray())
+                var hasAnimated = false
+                items.forEach { item ->
+                    val f = File(item.uriString)
+                    digest.update("${item.id}:${f.name}:${f.length()}:${f.lastModified()}|".toByteArray())
+                    if (!hasAnimated && f.isFile) {
+                        hasAnimated = runCatching {
+                            com.reelkit.app.whatsapp.stickers.StickerWebPValidator.isAnimatedWebP(f.readBytes())
+                        }.getOrDefault(false)
+                    }
+                }
+                val hashHex = digest.digest().take(4).joinToString("") { "%02x".format(it) }
+                val version = "${items.size}_${items.maxOfOrNull { it.id } ?: 0}_$hashHex"
+                val trayFileName = trayFile.name
                 cursor.addRow(
                     arrayOf<Any>(
                         p.identifier,
@@ -69,7 +83,7 @@ class WhatsAppStickerContentProvider : ContentProvider() {
                         "https://reelkit.app/license",
                         version,
                         1,
-                        1,
+                        if (hasAnimated) 1 else 0,
                     ),
                 )
             }

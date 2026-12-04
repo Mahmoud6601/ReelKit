@@ -119,23 +119,26 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                 }
                 video?.let { VideoPlayerCard(it) }
                 Text(stringResource(R.string.sticker_trim, startMs / 1000, endMs / 1000))
-                val maxStart = (durationMs - 1_000L).coerceAtLeast(0L)
-                val endLower = (startMs + 1_000L).coerceAtMost(durationMs)
-                val endUpper = maxOf(endLower.toFloat() + 100f, minOf(durationMs, startMs + 5_000L).coerceAtLeast(1_000L).toFloat())
+                val safeDuration = durationMs.coerceAtLeast(1_000L)
+                val maxStart = (safeDuration - 1_000L).coerceAtLeast(0L)
+                val endLower = (startMs + 1_000L).coerceAtMost(safeDuration)
+                val endUpper = minOf(safeDuration, startMs + 5_000L).coerceAtLeast(endLower)
                 Slider(
-                    value = startMs.toFloat().coerceIn(0f, maxOf(1f, maxStart.toFloat())),
+                    value = startMs.toFloat().coerceIn(0f, maxStart.toFloat().coerceAtLeast(0f)),
                     enabled = maxStart > 0L,
                     onValueChange = {
-                        startMs = it.toLong().coerceAtMost(maxStart)
-                        endMs = endMs.coerceIn((startMs + 1_000L).coerceAtMost(durationMs), maxOf(durationMs, startMs + 1_000L).coerceAtMost(startMs + 5_000L))
+                        startMs = it.toLong().coerceIn(0L, maxStart)
+                        val newLower = (startMs + 1_000L).coerceAtMost(safeDuration)
+                        val newUpper = minOf(safeDuration, startMs + 5_000L).coerceAtLeast(newLower)
+                        endMs = endMs.coerceIn(newLower, newUpper)
                     },
-                    valueRange = 0f..maxOf(1f, maxStart.toFloat()),
+                    valueRange = 0f..(if (maxStart > 0L) maxStart.toFloat() else safeDuration.toFloat()),
                 )
                 Slider(
-                    value = endMs.toFloat().coerceIn(endLower.toFloat(), endUpper),
-                    enabled = durationMs > 1_000L,
-                    onValueChange = { endMs = it.toLong().coerceIn(endLower, minOf(durationMs, startMs + 5_000L).coerceAtLeast(endLower)) },
-                    valueRange = endLower.toFloat()..endUpper,
+                    value = endMs.toFloat().coerceIn(endLower.toFloat(), endUpper.toFloat()),
+                    enabled = endUpper > endLower,
+                    onValueChange = { endMs = it.toLong().coerceIn(endLower, endUpper) },
+                    valueRange = if (endUpper > endLower) endLower.toFloat()..endUpper.toFloat() else 0f..safeDuration.toFloat(),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.crop_fit), modifier = Modifier.weight(1f))

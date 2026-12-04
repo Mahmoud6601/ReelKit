@@ -306,4 +306,5 @@
     <string name="vault_reset_confirm">سيؤدي هذا إلى مسح رمز الدخول وأسئلة الأمان والملفات المشفرة داخل الخزنة نهائياً. هل تريد المتابعة؟</string>
     <string name="vault_auth_required">افتح قفل الجهاز للوصول إلى مفتاح الخزنة</string>
     <string name="saved_partial_error">تم حفظ %1$d من أصل %2$d عناصر قبل حدوث خطأ.</string>
+    <string name="webview_url_blocked">تم حظر رابط هذه الصفحة لأسباب أمنية.</string>
 </resources>

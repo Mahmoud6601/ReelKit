@@ -21,6 +21,7 @@ object PublicLinkExtractor {
         .readTimeout(15, TimeUnit.SECONDS)
         .callTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)
+        .dns(ValidatedPublicDns)
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
         .build()
     private val mediaPattern = Regex("""https?://[^"'\s<>]+?\.(?:mp4|webm|m4a)(?:\?[^"'\s<>]*)?""", RegexOption.IGNORE_CASE)
@@ -95,6 +96,7 @@ object PublicLinkExtractor {
             val targets = listOfNotNull(tweetId?.let { "https://cdn.syndication.twimg.com/tweet-result?id=$it&lang=en" }, page)
             var media: String? = null
             var redditPair: Pair<String?, String?>? = null
+            var lastSecurityError: SecurityException? = null
             for (target in targets) {
                 try {
                     val request = Request.Builder().url(target)
@@ -116,11 +118,14 @@ object PublicLinkExtractor {
                         }
                     }
                 } catch (sec: SecurityException) {
-                    throw sec
+                    lastSecurityError = sec
                 } catch (_: Exception) {
                     // Try remaining targets or allow WebView fallback below.
                 }
                 if (media != null) break
+            }
+            if (media == null && lastSecurityError != null) {
+                throw lastSecurityError
             }
             val safeMedia = media?.takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
             if (safeMedia == null) {

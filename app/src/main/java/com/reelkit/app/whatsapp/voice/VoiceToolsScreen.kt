@@ -78,8 +78,9 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
     var audiogramTitle by remember { mutableStateOf("") }
     var mp3 by remember { mutableStateOf(false) }
     val unlocked by preferences.preferences.collectAsState(initial = null)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { input = it; result = null; message = null } }
-    val multi = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) { selectedAudio = it; result = null; message = null } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { input = it; result = null; message = null } }
+    val multi = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) { selectedAudio = it; result = null; message = null } }
+    val audioMimeTypes = remember { arrayOf("audio/*", "audio/ogg", "audio/opus", "application/ogg") }
 
     var previewPlaying by remember(input) { mutableStateOf(false) }
     val previewPlayer = remember(input) {
@@ -117,7 +118,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                 }
                 when (tab) {
                     0 -> {
-                        OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { picker.launch(audioMimeTypes) }, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.choose_audio))
                         }
                         input?.let {
@@ -147,7 +148,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                         ) { Text(stringResource(if (mp3) R.string.convert_mp3 else R.string.convert_m4a)) }
                     }
                     1 -> {
-                        OutlinedButton(onClick = { multi.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { multi.launch(audioMimeTypes) }, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.choose_multiple_audio))
                         }
                         selectedAudio.forEachIndexed { index, uri ->
@@ -178,7 +179,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                         ) { Text(stringResource(R.string.merge_voice_notes)) }
                     }
                     else -> {
-                        OutlinedButton(onClick = { picker.launch("audio/*") }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { picker.launch(audioMimeTypes) }, modifier = Modifier.fillMaxWidth()) {
                             Text(stringResource(R.string.choose_audio))
                         }
                         OutlinedTextField(

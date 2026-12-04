@@ -1,5 +1,6 @@
 ﻿package com.reelkit.app.links
 
+import okhttp3.Dns
 import okhttp3.Interceptor
 import okhttp3.Response
 import java.net.InetAddress
@@ -41,11 +42,16 @@ object PlatformPolicyGuard {
             addr.isMulticastAddress
         ) return false
         val bytes = addr.address
-        // Block carrier-grade NAT 100.64.0.0/10 and IPv6 unique-local fc00::/7
+        // Block carrier-grade NAT 100.64.0.0/10, 0.0.0.0/8, 192.0.0.0/24, and IPv6 unique-local fc00::/7
         if (bytes.size == 4) {
             val b0 = bytes[0].toInt() and 0xFF
             val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0 || b0 == 10 || b0 == 127) return false
             if (b0 == 100 && b1 in 64..127) return false
+            if (b0 == 169 && b1 == 254) return false
+            if (b0 == 172 && b1 in 16..31) return false
+            if (b0 == 192 && b1 == 168) return false
+            if (b0 >= 224) return false
         } else if (bytes.size == 16) {
             val first = bytes[0].toInt() and 0xFE
             if (first == 0xFC) return false
@@ -53,21 +59,81 @@ object PlatformPolicyGuard {
         return true
     }
 
+    /**
+     * Resolves [host] and validates all returned addresses against public-IP rules.
+     * Fails closed (throws [SecurityException]) if resolution fails, returns empty, or yields any private/reserved IP.
+     */
+    fun validateHostDns(host: String): List<InetAddress> {
+        val addrs = try {
+            InetAddress.getAllByName(host).toList()
+        } catch (e: Exception) {
+            throw SecurityException("DNS validation failed for host", e)
+        }
+        if (addrs.isEmpty() || addrs.any { !isSafePublicInetAddress(it) }) {
+            throw SecurityException("Private or local network hosts are blocked")
+        }
+        return addrs
+    }
+
+    /** Parses decimal, hex, octal, and shorthand IPv4 hostforms into 4 unsigned octets if valid. */
+    private fun parseEncodedIpv4(host: String): IntArray? {
+        fun parsePart(part: String): Long? {
+            if (part.isEmpty()) return null
+            return when {
+                part.startsWith("0x") -> part.substring(2).takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }?.toLongOrNull(16)
+                part.length > 1 && part.startsWith("0") -> part.substring(1).takeIf { it.all { c -> c in '0'..'7' } }?.toLongOrNull(8)
+                part.all { it in '0'..'9' } -> part.toLongOrNull(10)
+                else -> null
+            }
+        }
+
+        val parts = host.split('.')
+        if (parts.size !in 1..4) return null
+        val nums = parts.map { parsePart(it) ?: return null }
+        return when (nums.size) {
+            1 -> {
+                val v = nums[0]
+                if (v !in 0L..0xFFFF_FFFFL) return null
+                intArrayOf(((v ushr 24) and 0xFF).toInt(), ((v ushr 16) and 0xFF).toInt(), ((v ushr 8) and 0xFF).toInt(), (v and 0xFF).toInt())
+            }
+            2 -> {
+                val (a, b) = nums
+                if (a !in 0..255 || b !in 0..0xFF_FFFFL) return null
+                intArrayOf(a.toInt(), ((b ushr 16) and 0xFF).toInt(), ((b ushr 8) and 0xFF).toInt(), (b and 0xFF).toInt())
+            }
+            3 -> {
+                val (a, b, c) = nums
+                if (a !in 0..255 || b !in 0..255 || c !in 0..0xFFFFL) return null
+                intArrayOf(a.toInt(), b.toInt(), ((c ushr 8) and 0xFF).toInt(), (c and 0xFF).toInt())
+            }
+            4 -> {
+                if (nums.any { it !in 0..255 }) return null
+                intArrayOf(nums[0].toInt(), nums[1].toInt(), nums[2].toInt(), nums[3].toInt())
+            }
+            else -> null
+        }
+    }
+
+    private fun isDisallowedIpv4Octets(octets: IntArray): Boolean {
+        val a = octets[0]
+        val b = octets[1]
+        if (a == 0 || a == 10 || a == 127) return true
+        if (a == 169 && b == 254) return true
+        if (a == 172 && b in 16..31) return true
+        if (a == 192 && b == 168) return true
+        if (a == 100 && b in 64..127) return true
+        return a >= 224
+    }
+
     private fun isDisallowedLiteralHost(host: String): Boolean {
         val h = host.trim('[', ']').lowercase(Locale.ROOT)
         if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true
-        val ipv4 = Regex("""^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$""").matchEntire(h)
-        if (ipv4 != null) {
-            val a = ipv4.groupValues[1].toIntOrNull() ?: return true
-            val b = ipv4.groupValues[2].toIntOrNull() ?: return true
-            if (a == 0 || a == 10 || a == 127) return true
-            if (a == 169 && b == 254) return true
-            if (a == 172 && b in 16..31) return true
-            if (a == 192 && b == 168) return true
-            if (a == 100 && b in 64..127) return true
-            if (a >= 224) return true
+        parseEncodedIpv4(h)?.let { octets ->
+            return isDisallowedIpv4Octets(octets)
         }
-        if (h == "::1" || h == "::" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("::ffff:")) {
+        if (h == "::1" || h == "::" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") ||
+            h.startsWith("::ffff:") || h.startsWith("0:0:0:0:0:ffff:")
+        ) {
             return true
         }
         return false
@@ -96,6 +162,16 @@ object PlatformPolicyGuard {
     }
 }
 
+/**
+ * OkHttp DNS implementation that validates every resolved address and pins the exact validated
+ * address list for that connection, eliminating DNS-rebinding TOCTOU on OkHttp sockets.
+ * Limitation: Chromium WebView (used only for interactive fallback page inspection) resolves DNS
+ * through Android's system stack internally, so WebView navigation checks remain subject to TOCTOU.
+ */
+object ValidatedPublicDns : Dns {
+    override fun lookup(hostname: String): List<InetAddress> = PlatformPolicyGuard.validateHostDns(hostname)
+}
+
 object YouTubeRedirectGuardInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
@@ -105,10 +181,7 @@ object YouTubeRedirectGuardInterceptor : Interceptor {
             LinkCheckResult.Invalid -> throw SecurityException("Unsafe or unsupported URL")
             is LinkCheckResult.Allowed -> Unit
         }
-        val addrs = runCatching { InetAddress.getAllByName(request.url.host) }.getOrNull().orEmpty()
-        if (addrs.any { !PlatformPolicyGuard.isSafePublicInetAddress(it) }) {
-            throw SecurityException("Private or local network hosts are blocked")
-        }
+        PlatformPolicyGuard.validateHostDns(request.url.host)
         val response = chain.proceed(request)
         val location = response.header("Location")
         if (!location.isNullOrBlank()) {
