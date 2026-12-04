@@ -9,11 +9,15 @@ class StatusSplitPlannerTest {
         listOf(0L, -5L).forEach { assertTrue(StatusSplitPlanner.planSegments(it, 30_000).isEmpty()) }
         listOf(0L, -1L).forEach { assertTrue(StatusSplitPlanner.planSegments(65_000, it).isEmpty()) }
     }
-    @Test fun singleAndAbsorbedTail() {
-        listOf(12_000L, 30_000L, 30_500L, 30_800L).forEach {
+    @Test fun singleAndStrictChunkLimit() {
+        listOf(12_000L, 30_000L).forEach {
             assertEquals(listOf(SegmentRange(0, it)), StatusSplitPlanner.planSegments(it, 30_000))
         }
-        assertEquals(2, StatusSplitPlanner.planSegments(30_801, 30_000).size)
+        listOf(30_001L, 30_500L, 30_800L).forEach { total ->
+            val segments = StatusSplitPlanner.planSegments(total, 30_000)
+            assertEquals(2, segments.size)
+            assertTrue(segments.all { it.durationMs <= 30_000L })
+        }
     }
     @Test fun contiguousCoverage() {
         listOf(65_000L to 30_000L, 125_000L to 60_000L).forEach { (duration, chunk) ->

@@ -2,8 +2,10 @@ package com.reelkit.app.service
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,50 +25,106 @@ sealed interface ProcessingJobState {
     data object Cancelled : ProcessingJobState
 }
 
-class ProcessingJobManager(private val context: Context) {
-    private val appContext = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+class ProcessingJobManager(
+    context: Context?,
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val startServiceAction: ((Context, String) -> Unit)? = null,
+    private val stopServiceAction: ((Context) -> Unit)? = null,
+) {
+    private val appContext = context?.applicationContext
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val mutableState = MutableStateFlow<ProcessingJobState>(ProcessingJobState.Idle)
     val state: StateFlow<ProcessingJobState> = mutableState.asStateFlow()
-    private val serviceIntent by lazy { Intent(appContext, MediaProcessingService::class.java) }
-    private var active: Job? = null
-    private var cleanup: (() -> Unit)? = null
+    private val serviceIntent by lazy { Intent(requireNotNull(appContext), MediaProcessingService::class.java) }
+    private val stateLock = Any()
+    @Volatile private var active: Job? = null
+    @Volatile private var activeJobId: String? = null
+    @Volatile private var cleanup: (() -> Unit)? = null
 
     fun start(title: String, cleanupPartial: (() -> Unit)? = null, work: suspend (update: (Float, String) -> Unit) -> String): String? {
-        if (active?.isActive == true) return null
-        val id = UUID.randomUUID().toString()
-        cleanup = cleanupPartial
-        runCatching {
-            ContextCompat.startForegroundService(
-                appContext,
-                Intent(serviceIntent).setAction(MediaProcessingService.ACTION_START).putExtra(MediaProcessingService.EXTRA_TITLE, title),
-            )
-        }
-        active = scope.launch {
-            mutableState.value = ProcessingJobState.Running(id, title, 0f, "")
+        synchronized(stateLock) {
+            if (active?.isActive == true) return null
+            val id = UUID.randomUUID().toString()
+            cleanup = cleanupPartial
             try {
-                val result = work { progress, step ->
-                    mutableState.value = ProcessingJobState.Running(id, title, progress.coerceIn(0f, 1f), step)
+                if (startServiceAction != null && appContext != null) {
+                    startServiceAction.invoke(appContext, title)
+                } else if (startServiceAction != null) {
+                    // Unit-test path with null Context
+                    @Suppress("UNCHECKED_CAST")
+                    (startServiceAction as (Context?, String) -> Unit).invoke(null, title)
+                } else if (appContext != null) {
+                    ContextCompat.startForegroundService(
+                        appContext,
+                        Intent(serviceIntent).setAction(MediaProcessingService.ACTION_START).putExtra(MediaProcessingService.EXTRA_TITLE, title),
+                    )
                 }
-                mutableState.value = ProcessingJobState.Completed(id, result)
-            } catch (_: CancellationException) {
-                cleanup?.invoke()
-                mutableState.value = ProcessingJobState.Cancelled
-            } catch (e: Exception) {
-                cleanup?.invoke()
-                mutableState.value = ProcessingJobState.Failed(id, e.message ?: "Processing failed")
-            } finally {
+            } catch (t: Throwable) {
+                runCatching { Log.w("ProcessingJobManager", "Unable to start foreground service for job $title", t) }
+                runCatching { cleanup?.invoke() }
                 cleanup = null
-                runCatching {
-                    appContext.stopService(serviceIntent)
+                activeJobId = null
+                mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Foreground service failed to start")
+                return null
+            }
+            activeJobId = id
+            mutableState.value = ProcessingJobState.Running(id, title, 0f, "")
+            active = scope.launch {
+                try {
+                    val result = work { progress, step ->
+                        synchronized(stateLock) {
+                            val current = mutableState.value
+                            if (activeJobId == id && current is ProcessingJobState.Running && current.jobId == id) {
+                                mutableState.value = ProcessingJobState.Running(id, title, progress.coerceIn(0f, 1f), step)
+                            }
+                        }
+                    }
+                    synchronized(stateLock) {
+                        if (activeJobId == id && mutableState.value is ProcessingJobState.Running) {
+                            mutableState.value = ProcessingJobState.Completed(id, result)
+                            activeJobId = null
+                        }
+                    }
+                } catch (c: CancellationException) {
+                    runCatching { cleanup?.invoke() }
+                    synchronized(stateLock) {
+                        if (activeJobId == id) {
+                            mutableState.value = ProcessingJobState.Cancelled
+                            activeJobId = null
+                        }
+                    }
+                    throw c
+                } catch (t: Throwable) {
+                    runCatching { cleanup?.invoke() }
+                    synchronized(stateLock) {
+                        if (activeJobId == id && mutableState.value is ProcessingJobState.Running) {
+                            mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Processing failed")
+                            activeJobId = null
+                        }
+                    }
+                } finally {
+                    cleanup = null
+                    runCatching {
+                        if (stopServiceAction != null && appContext != null) {
+                            stopServiceAction.invoke(appContext)
+                        } else if (appContext != null) {
+                            appContext.stopService(serviceIntent)
+                        }
+                    }
                 }
             }
+            return id
         }
-        return id
     }
 
     suspend fun cancel() {
-        active?.cancelAndJoin()
-        active = null
+        val jobToCancel = synchronized(stateLock) { active }
+        jobToCancel?.cancelAndJoin()
+        synchronized(stateLock) {
+            if (active === jobToCancel) {
+                active = null
+                activeJobId = null
+            }
+        }
     }
 }

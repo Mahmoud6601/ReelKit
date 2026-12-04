@@ -297,4 +297,5 @@
     <string name="vault_reset">Reset vault</string>
     <string name="vault_reset_confirm">This will erase your current PIN, recovery questions, and encrypted vault files permanently. Continue?</string>
     <string name="vault_auth_required">Unlock your device to access the Vault key</string>
+    <string name="saved_partial_error">Saved %1$d of %2$d items before an error occurred.</string>
 </resources>

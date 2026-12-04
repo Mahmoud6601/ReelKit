@@ -6,6 +6,7 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import android.os.SystemClock
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -16,7 +17,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+class UnsupportedMp3FormatException(message: String) : IllegalArgumentException(message)
+
 object AudioTranscoder {
+    private const val DECODER_STALL_TIMEOUT_MS = 10_000L
+
     /** Media3 emits AAC in an M4A container and preserves the requested trim range. */
     suspend fun transcodeToM4a(
         context: Context,
@@ -24,10 +29,11 @@ object AudioTranscoder {
         output: File,
         startMs: Long? = null,
         endMs: Long? = null,
-    ): File = Media3Export.export(context, uri, output, removeVideo = true, startMs = startMs, endMs = endMs)
+        onProgress: ((Float) -> Unit)? = null,
+    ): File = Media3Export.export(context, uri, output, removeVideo = true, startMs = startMs, endMs = endMs, onProgress = onProgress)
 
-    /** Decodes source audio to PCM and writes MPEG Layer III; unsupported layouts use AAC/M4A. */
-    suspend fun transcodeToMp3OrM4a(
+    /** Decodes source audio to PCM and writes MPEG Layer III. Never falls back to an M4A file under an .mp3 name. */
+    suspend fun transcodeToMp3(
         context: Context,
         uri: Uri,
         output: File,
@@ -39,16 +45,9 @@ object AudioTranscoder {
         } catch (cancelled: CancellationException) {
             output.delete()
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             output.delete()
-            val fallback = File(output.parentFile, "${output.nameWithoutExtension}_fallback.m4a")
-            fallback.delete()
-            try {
-                transcodeToM4a(context, uri, fallback, startMs, endMs)
-            } catch (error: Exception) {
-                fallback.delete()
-                throw error
-            }
+            throw error
         }
     }
 
@@ -82,6 +81,7 @@ object AudioTranscoder {
                 var pcmFormat: MediaFormat? = null
                 var encodedSampleRate = 0
                 var encodedChannels = 0
+                var lastOutputActivityMs = SystemClock.elapsedRealtime()
                 while (!outputEnded) {
                     currentCoroutineContext().ensureActive()
                     if (!inputEnded) {
@@ -107,15 +107,26 @@ object AudioTranscoder {
                     }
 
                     when (val outputIndex = decoder.dequeueOutputBuffer(bufferInfo, 10_000)) {
-                        MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> pcmFormat = decoder.outputFormat
-                        MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+                        MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            pcmFormat = decoder.outputFormat
+                            lastOutputActivityMs = SystemClock.elapsedRealtime()
+                        }
+                        MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            check(SystemClock.elapsedRealtime() - lastOutputActivityMs <= DECODER_STALL_TIMEOUT_MS) {
+                                "Audio decoder stalled while encoding MP3"
+                            }
+                        }
                         else -> if (outputIndex >= 0) {
+                            lastOutputActivityMs = SystemClock.elapsedRealtime()
                             if (pcmFormat == null) pcmFormat = decoder.outputFormat
                             val format = pcmFormat ?: error("Decoder did not expose PCM output format")
                             val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                             val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                            require(channels in 1..2) { "MP3 encoding supports mono or stereo PCM" }
-                            require(sampleRate in 8_000..48_000) { "Unsupported PCM sample rate" }
+                            if (!Jump3rPcmEncoder.isSupportedFormat(sampleRate, channels)) {
+                                throw UnsupportedMp3FormatException(
+                                    "MP3 encoding requires mono/stereo and a standard sample rate (got ${channels}ch @ ${sampleRate}Hz). Export as M4A instead.",
+                                )
+                            }
                             val pcmEncoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                                 format.getInteger(MediaFormat.KEY_PCM_ENCODING)
                             } else AndroidAudioFormat.ENCODING_PCM_16BIT
@@ -135,7 +146,7 @@ object AudioTranscoder {
                                 val pcm16 = when (pcmEncoding) {
                                     AndroidAudioFormat.ENCODING_PCM_16BIT -> raw
                                     AndroidAudioFormat.ENCODING_PCM_FLOAT -> floatPcmTo16Bit(raw)
-                                    else -> error("Unsupported decoded PCM format: $pcmEncoding")
+                                    else -> throw UnsupportedMp3FormatException("Unsupported decoded PCM encoding: $pcmEncoding")
                                 }
                                 val bytesPerFrame = channels * 2
                                 require(pcm16.size % bytesPerFrame == 0) { "Incomplete decoded PCM frame" }
@@ -185,7 +196,7 @@ object AudioTranscoder {
         return output
     }
 
-    fun extractPcmWaveform(context: Context, uri: Uri, barsCount: Int = 60): FloatArray {
+    suspend fun extractPcmWaveform(context: Context, uri: Uri, barsCount: Int = 60): FloatArray = withContext(Dispatchers.IO) {
         val bars = barsCount.coerceIn(1, 512)
         val sums = DoubleArray(bars)
         val counts = LongArray(bars)
@@ -195,9 +206,9 @@ object AudioTranscoder {
             extractor.setDataSource(context, uri, null)
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            } ?: return FloatArray(bars)
+            } ?: return@withContext FloatArray(bars)
             val format = extractor.getTrackFormat(track)
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: return FloatArray(bars)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return@withContext FloatArray(bars)
             val durationUs = if (format.containsKey(MediaFormat.KEY_DURATION)) {
                 format.getLong(MediaFormat.KEY_DURATION).coerceAtLeast(1L)
             } else {
@@ -216,7 +227,10 @@ object AudioTranscoder {
             val info = MediaCodec.BufferInfo()
             var inputEnded = false
             var outputEnded = false
+            var pcmFormat: MediaFormat? = null
+            var lastOutputActivityMs = SystemClock.elapsedRealtime()
             while (!outputEnded) {
+                currentCoroutineContext().ensureActive()
                 if (!inputEnded) {
                     val inputIndex = codec.dequeueInputBuffer(10_000)
                     if (inputIndex >= 0) {
@@ -232,28 +246,54 @@ object AudioTranscoder {
                     }
                 }
                 val outputIndex = codec.dequeueOutputBuffer(info, 10_000)
-                if (outputIndex >= 0) {
-                    val buffer = codec.getOutputBuffer(outputIndex)
-                    if (buffer != null && info.size > 0) {
-                        buffer.position(info.offset)
-                        buffer.limit(info.offset + info.size)
-                        val view = buffer.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        val frameOffset = (info.presentationTimeUs.coerceAtLeast(0) * bars / durationUs).toInt().coerceIn(0, bars - 1)
-                        var absolute = 0.0
-                        var count = 0
-                        while (view.hasRemaining()) {
-                            absolute += kotlin.math.abs(view.get().toInt()).toDouble() / 32768.0
-                            count++
-                        }
-                        sums[frameOffset] += absolute
-                        counts[frameOffset] += count
+                when {
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        pcmFormat = codec.outputFormat
+                        lastOutputActivityMs = SystemClock.elapsedRealtime()
                     }
-                    outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    codec.releaseOutputBuffer(outputIndex, false)
+                    outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (SystemClock.elapsedRealtime() - lastOutputActivityMs > DECODER_STALL_TIMEOUT_MS) {
+                            error("Audio decoder stalled while extracting waveform")
+                        }
+                    }
+                    outputIndex >= 0 -> {
+                        lastOutputActivityMs = SystemClock.elapsedRealtime()
+                        if (pcmFormat == null) pcmFormat = codec.outputFormat
+                        val encoding = if (pcmFormat?.containsKey(MediaFormat.KEY_PCM_ENCODING) == true) {
+                            pcmFormat?.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        } else AndroidAudioFormat.ENCODING_PCM_16BIT
+                        val buffer = codec.getOutputBuffer(outputIndex)
+                        if (buffer != null && info.size > 0) {
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            val frameOffset = (info.presentationTimeUs.coerceAtLeast(0) * bars / durationUs).toInt().coerceIn(0, bars - 1)
+                            var absolute = 0.0
+                            var count = 0
+                            if (encoding == AndroidAudioFormat.ENCODING_PCM_FLOAT) {
+                                val floats = buffer.slice().order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
+                                while (floats.hasRemaining()) {
+                                    absolute += kotlin.math.abs(floats.get().coerceIn(-1f, 1f)).toDouble()
+                                    count++
+                                }
+                            } else {
+                                val view = buffer.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                while (view.hasRemaining()) {
+                                    absolute += kotlin.math.abs(view.get().toInt()).toDouble() / 32768.0
+                                    count++
+                                }
+                            }
+                            sums[frameOffset] += absolute
+                            counts[frameOffset] += count
+                        }
+                        outputEnded = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                        codec.releaseOutputBuffer(outputIndex, false)
+                    }
                 }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
-            return FloatArray(bars)
+            return@withContext FloatArray(bars)
         } finally {
             runCatching { codec?.stop() }
             codec?.release()
@@ -261,6 +301,6 @@ object AudioTranscoder {
         }
         val peaks = FloatArray(bars) { index -> if (counts[index] == 0L) 0f else (sums[index] / counts[index]).toFloat() }
         val max = peaks.maxOrNull()?.coerceAtLeast(.001f) ?: 1f
-        return FloatArray(bars) { (peaks[it] / max).coerceIn(0f, 1f) }
+        FloatArray(bars) { (peaks[it] / max).coerceIn(0f, 1f) }
     }
 }

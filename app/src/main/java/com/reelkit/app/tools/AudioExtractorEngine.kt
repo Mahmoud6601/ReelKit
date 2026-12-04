@@ -20,7 +20,7 @@ object AudioExtractorEngine {
         endMs: Long,
         preferMp3: Boolean = false,
     ): File = if (preferMp3) {
-        AudioTranscoder.transcodeToMp3OrM4a(context, uri, output, startMs, endMs)
+        AudioTranscoder.transcodeToMp3(context, uri, output, startMs, endMs)
     } else {
         AudioTranscoder.transcodeToM4a(context, uri, output, startMs, endMs)
     }

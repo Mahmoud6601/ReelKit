@@ -25,10 +25,13 @@ import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -47,8 +50,7 @@ object StatusSplitPlanner {
         val ranges = mutableListOf<SegmentRange>()
         var start = 0L
         while (start < durationMs) {
-            val remaining = durationMs - start
-            val end = if (remaining <= chunkDurationMs + 800L) durationMs else start + chunkDurationMs
+            val end = minOf(durationMs, start + chunkDurationMs)
             ranges += SegmentRange(start, end)
             start = end
         }
@@ -57,8 +59,11 @@ object StatusSplitPlanner {
 }
 
 object StatusSplitterEngine {
+    private val ALLOWED_VIDEO_MIMES = setOf("video/avc", "video/hevc", "video/mp4v-es", "video/3gpp")
+    private val ALLOWED_AUDIO_MIMES = setOf("audio/mp4a-latm", "audio/mpeg", "audio/amr-nb", "audio/amr-wb", "audio/ac3", "audio/eac3")
+
     /** Interleaved keyframe-aligned stream copy with post-mux decode verification. Call off main thread. */
-    fun fastSplit(context: Context, uri: Uri, segment: SegmentRange, output: File): File {
+    suspend fun fastSplit(context: Context, uri: Uri, segment: SegmentRange, output: File): File {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var started = false
@@ -66,12 +71,23 @@ object StatusSplitterEngine {
             extractor.setDataSource(context, uri, null)
             var videoTrack = -1
             var audioTrack = -1
+            var videoMime: String? = null
+            var audioMime: String? = null
             for (i in 0 until extractor.trackCount) {
                 val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
-                if (mime.startsWith("video/") && videoTrack < 0) videoTrack = i
-                else if (mime.startsWith("audio/") && audioTrack < 0) audioTrack = i
+                if (mime.startsWith("video/") && videoTrack < 0) {
+                    videoTrack = i
+                    videoMime = mime
+                } else if (mime.startsWith("audio/") && audioTrack < 0) {
+                    audioTrack = i
+                    audioMime = mime
+                }
             }
             check(videoTrack >= 0) { "No video track" }
+            require(videoMime in ALLOWED_VIDEO_MIMES) { "Unsupported video codec for fast copy: $videoMime" }
+            if (audioTrack >= 0) {
+                require(audioMime in ALLOWED_AUDIO_MIMES) { "Unsupported audio codec for fast copy: $audioMime" }
+            }
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val outputMap = IntArray(extractor.trackCount) { -1 }
             outputMap[videoTrack] = muxer.addTrack(extractor.getTrackFormat(videoTrack))
@@ -99,6 +115,7 @@ object StatusSplitterEngine {
 
             // Advance until the first actual video sync keyframe so every segment begins on an IDR frame.
             while (extractor.sampleTrackIndex >= 0) {
+                currentCoroutineContext().ensureActive()
                 val track = extractor.sampleTrackIndex
                 val flags = extractor.sampleFlags
                 if (track == videoTrack && (flags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) break
@@ -119,9 +136,11 @@ object StatusSplitterEngine {
             val buffer = java.nio.ByteBuffer.allocateDirect(maxBuffer.coerceAtLeast(256 * 1024))
             val info = MediaCodec.BufferInfo()
             var videoSamples = 0
+            var lastVideoPtsUs = -1L
             var lastAudioPtsUs = -1L
 
             while (extractor.sampleTrackIndex >= 0) {
+                currentCoroutineContext().ensureActive()
                 if (Thread.currentThread().isInterrupted) throw InterruptedException("Cancelled")
                 val track = extractor.sampleTrackIndex
                 val sampleTime = extractor.sampleTime
@@ -138,7 +157,10 @@ object StatusSplitterEngine {
                             check(isSync) { "First video sample is not sync" }
                         }
                         var relPtsUs = (sampleTime - baseUs).coerceAtLeast(0L)
-                        if (track != videoTrack) {
+                        if (track == videoTrack) {
+                            if (relPtsUs <= lastVideoPtsUs) relPtsUs = lastVideoPtsUs + 1L
+                            lastVideoPtsUs = relPtsUs
+                        } else {
                             if (relPtsUs <= lastAudioPtsUs) relPtsUs = lastAudioPtsUs + 1L
                             lastAudioPtsUs = relPtsUs
                         }
@@ -151,7 +173,7 @@ object StatusSplitterEngine {
                 }
                 if (!extractor.advance()) break
             }
-            check(videoSamples >= 1) { "Insufficient video frames in segment" }
+            check(videoSamples >= 3) { "Insufficient video frames in segment ($videoSamples)" }
             muxer.stop()
             started = false
             muxer.release()
@@ -161,13 +183,14 @@ object StatusSplitterEngine {
             try {
                 verifier.setDataSource(output.absolutePath)
                 val outDurMs = verifier.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                val maxAllowedDurMs = segment.durationMs + 1_200L
+                val keyframeLeadMs = (requestedStart - baseUs).coerceAtLeast(0L) / 1000L
+                val maxAllowedDurMs = segment.durationMs + keyframeLeadMs + 1_500L
                 val firstFrame = verifier.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 val midFrame = verifier.getFrameAtTime((outDurMs / 2L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 val valid = outDurMs >= 150L && outDurMs <= maxAllowedDurMs && firstFrame != null && midFrame != null
                 firstFrame?.recycle()
                 midFrame?.recycle()
-                check(valid) { "Segment verification failed (duration=${outDurMs}ms)" }
+                check(valid) { "Segment verification failed (duration=${outDurMs}ms, max=${maxAllowedDurMs}ms)" }
             } finally {
                 verifier.release()
             }
@@ -253,25 +276,89 @@ object CompressionCalculator {
 }
 
 object FrameGrabberEngine {
+    private const val MAX_EDGE_PX = 4096
+
     fun capture(context: Context, uri: Uri, positionMs: Long, png: Boolean, destination: File? = null): File {
         val retriever = MediaMetadataRetriever()
+        var bitmap: Bitmap? = null
+        var rotated: Bitmap? = null
+        var scaled: Bitmap? = null
         return try {
             retriever.setDataSource(context, uri)
-            val bitmap = retriever.getFrameAtTime(positionMs.coerceAtLeast(0) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)
-                ?: error("Unable to capture frame")
+            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val timeUs = positionMs.coerceAtLeast(0L) * 1000L
+            val orientedW = if (rotation == 90 || rotation == 270) rawH else rawW
+            val orientedH = if (rotation == 90 || rotation == 270) rawW else rawH
+
+            bitmap = if (android.os.Build.VERSION.SDK_INT >= 27 && orientedW > 0 && orientedH > 0) {
+                val (targetW, targetH) = scaledDimensions(orientedW, orientedH, MAX_EDGE_PX)
+                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, targetW, targetH)
+            } else {
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+            } ?: error("Unable to capture frame")
+
+            var active = bitmap
+            // Some decoders return un-rotated raw dimensions; apply rotation only if orientation still differs from metadata.
+            if (rotation in listOf(90, 180, 270) && orientedW > 0 && orientedH > 0 &&
+                (orientedW > orientedH) != (active.width > active.height)
+            ) {
+                val matrix = android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }
+                rotated = Bitmap.createBitmap(active, 0, 0, active.width, active.height, matrix, true)
+                active = rotated
+            }
+            val longest = maxOf(active.width, active.height)
+            if (longest > MAX_EDGE_PX) {
+                val (dstW, dstH) = scaledDimensions(active.width, active.height, MAX_EDGE_PX)
+                scaled = Bitmap.createScaledBitmap(active, dstW, dstH, true)
+                active = scaled
+            }
+
             val file = destination ?: File(context.cacheDir, "frame_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
             file.parentFile?.mkdirs()
-            FileOutputStream(file).use { bitmap.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 96, it) }
-            bitmap.recycle()
+            FileOutputStream(file).use { active.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 96, it) }
             file
         } finally {
+            scaled?.recycle()
+            if (rotated != null && rotated !== scaled) rotated.recycle()
+            if (bitmap != null && bitmap !== rotated && bitmap !== scaled) bitmap.recycle()
             retriever.release()
         }
+    }
+
+    private fun scaledDimensions(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
+        val longest = maxOf(width, height)
+        if (longest <= maxEdge) return width to height
+        val scale = maxEdge.toDouble() / longest.toDouble()
+        return ((width * scale).toInt().coerceAtLeast(1)) to ((height * scale).toInt().coerceAtLeast(1))
     }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object Media3Export {
+    internal fun startProgressPolling(
+        handler: Handler,
+        transformer: Transformer,
+        isActive: () -> Boolean,
+        onProgress: ((Float) -> Unit)?,
+    ): Runnable? {
+        if (onProgress == null) return null
+        val holder = ProgressHolder()
+        val poll = object : Runnable {
+            override fun run() {
+                if (!isActive()) return
+                val state = runCatching { transformer.getProgress(holder) }.getOrNull()
+                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress((holder.progress / 100f).coerceIn(0f, 0.99f))
+                }
+                handler.postDelayed(this, 200L)
+            }
+        }
+        handler.post(poll)
+        return poll
+    }
+
     suspend fun export(
         context: Context,
         uri: Uri,
@@ -285,11 +372,15 @@ object Media3Export {
         audioProcessors: List<AudioProcessor> = emptyList(),
         audioBitrate: Int? = null,
         preferCbr: Boolean = false,
+        onProgress: ((Float) -> Unit)? = null,
     ): File = withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine { continuation ->
             output.parentFile?.mkdirs()
-            val clipping = if (startMs != null && endMs != null) {
-                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build()
+            val clipping = if (startMs != null || endMs != null) {
+                MediaItem.ClippingConfiguration.Builder().apply {
+                    if (startMs != null) setStartPositionMs(startMs.coerceAtLeast(0L))
+                    if (endMs != null) setEndPositionMs(endMs.coerceAtLeast(0L))
+                }.build()
             } else MediaItem.ClippingConfiguration.UNSET
             val item = MediaItem.Builder().setUri(uri).setClippingConfiguration(clipping).build()
             val edited = EditedMediaItem.Builder(item)
@@ -298,14 +389,23 @@ object Media3Export {
                 .setEffects(androidx.media3.transformer.Effects(audioProcessors, effects))
                 .build()
             val mainLooper = Looper.getMainLooper()
+            val mainHandler = Handler(mainLooper)
+            var pollRunnable: Runnable? = null
             val builder = Transformer.Builder(context).setLooper(mainLooper).addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    if (continuation.isActive) continuation.resume(output)
+                    pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (continuation.isActive) {
+                        onProgress?.invoke(1f)
+                        continuation.resume(output)
+                    }
                 }
 
                 override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                    output.delete()
-                    if (continuation.isActive) continuation.resumeWithException(exportException)
+                    pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (continuation.isActive) {
+                        output.delete()
+                        continuation.resumeWithException(exportException)
+                    }
                 }
             })
             if (videoBitrate != null || audioBitrate != null) {
@@ -328,21 +428,39 @@ object Media3Export {
             }
             val transformer = builder.build()
             continuation.invokeOnCancellation {
-                val cancel = Runnable { runCatching { transformer.cancel() }; output.delete() }
-                if (Looper.myLooper() == mainLooper) cancel.run() else Handler(mainLooper).post(cancel)
+                val cancel = Runnable {
+                    pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                    runCatching { transformer.cancel() }
+                    output.delete()
+                }
+                if (Looper.myLooper() == mainLooper) cancel.run() else mainHandler.post(cancel)
             }
             try {
-                if (continuation.isActive) transformer.start(edited, output.absolutePath)
+                if (continuation.isActive) {
+                    transformer.start(edited, output.absolutePath)
+                    pollRunnable = startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress)
+                }
             } catch (e: Exception) {
-                output.delete()
-                if (continuation.isActive) continuation.resumeWithException(e)
+                pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                if (continuation.isActive) {
+                    output.delete()
+                    continuation.resumeWithException(e)
+                }
             }
         }
     }
 
-    suspend fun replaceAudio(context: Context, videoUri: Uri, audioUri: Uri, durationMs: Long, output: File): File =
+    suspend fun replaceAudio(
+        context: Context,
+        videoUri: Uri,
+        audioUri: Uri,
+        durationMs: Long,
+        output: File,
+        onProgress: ((Float) -> Unit)? = null,
+    ): File =
         withContext(Dispatchers.Main.immediate) {
             suspendCancellableCoroutine { continuation ->
+                output.parentFile?.mkdirs()
                 val video = EditedMediaItem.Builder(MediaItem.fromUri(videoUri)).setRemoveAudio(true).build()
                 val audioItem = MediaItem.Builder().setUri(audioUri)
                     .setClippingConfiguration(MediaItem.ClippingConfiguration.Builder().setEndPositionMs(durationMs).build())
@@ -353,24 +471,44 @@ object Media3Export {
                     EditedMediaItemSequence.Builder(audio).setIsLooping(true).build(),
                 ).build()
                 val mainLooper = Looper.getMainLooper()
+                val mainHandler = Handler(mainLooper)
+                var pollRunnable: Runnable? = null
                 val transformer = Transformer.Builder(context).setLooper(mainLooper).addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        if (continuation.isActive) continuation.resume(output)
+                        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                        if (continuation.isActive) {
+                            onProgress?.invoke(1f)
+                            continuation.resume(output)
+                        }
                     }
 
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                        if (continuation.isActive) continuation.resumeWithException(exportException)
+                        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                        if (continuation.isActive) {
+                            output.delete()
+                            continuation.resumeWithException(exportException)
+                        }
                     }
                 }).build()
                 continuation.invokeOnCancellation {
-                    val cancel = Runnable { runCatching { transformer.cancel() }; output.delete() }
-                    if (Looper.myLooper() == mainLooper) cancel.run() else Handler(mainLooper).post(cancel)
+                    val cancel = Runnable {
+                        pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                        runCatching { transformer.cancel() }
+                        output.delete()
+                    }
+                    if (Looper.myLooper() == mainLooper) cancel.run() else mainHandler.post(cancel)
                 }
                 try {
-                    if (continuation.isActive) transformer.start(composition, output.absolutePath)
+                    if (continuation.isActive) {
+                        transformer.start(composition, output.absolutePath)
+                        pollRunnable = startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress)
+                    }
                 } catch (e: Exception) {
-                    output.delete()
-                    if (continuation.isActive) continuation.resumeWithException(e)
+                    pollRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (continuation.isActive) {
+                        output.delete()
+                        continuation.resumeWithException(e)
+                    }
                 }
             }
         }
@@ -384,6 +522,13 @@ object VerticalBlurEngine {
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object VideoCompressorEngine {
+    fun shouldRunPassTwo(actualBytes: Long, targetBytes: Long, originalBytes: Long): Boolean {
+        if (targetBytes > 0L) {
+            return actualBytes > (targetBytes * 1.10).toLong()
+        }
+        return originalBytes > 0L && actualBytes > (originalBytes * 0.90).toLong()
+    }
+
     suspend fun compress(
         context: Context,
         uri: Uri,
@@ -392,6 +537,7 @@ object VideoCompressorEngine {
         sourceWidth: Int = 1920,
         sourceHeight: Int = 1080,
         originalSizeBytes: Long = 0L,
+        onProgress: ((Float) -> Unit)? = null,
     ): File {
         suspend fun runPass(
             dest: File,
@@ -399,6 +545,7 @@ object VideoCompressorEngine {
             videoBps: Int,
             audioBps: Int,
             fps: Int,
+            passProgress: ((Float) -> Unit)?,
         ): File {
             val (outW, outH) = CompressionCalculator.outputDimensions(sourceWidth, sourceHeight, heightLimit)
             val effects = buildList {
@@ -414,6 +561,7 @@ object VideoCompressorEngine {
                     videoBitrate = videoBps,
                     audioBitrate = audioBps,
                     preferCbr = true,
+                    onProgress = passProgress,
                 )
             } catch (c: CancellationException) {
                 dest.delete()
@@ -428,19 +576,32 @@ object VideoCompressorEngine {
                     videoBitrate = videoBps,
                     audioBitrate = audioBps,
                     preferCbr = false,
+                    onProgress = passProgress,
                 )
             }
         }
 
-        val pass1 = runPass(output, plan.targetHeight, plan.videoBitrate, plan.audioBitrate, plan.targetFps)
-        val missedOriginalReduction = originalSizeBytes > 0L && plan.targetBytes < originalSizeBytes && pass1.length() >= (originalSizeBytes * 0.95).toLong()
-        val missedTargetCap = plan.targetBytes > 0L && pass1.length() > (plan.targetBytes * 1.05).toLong()
-        if (missedOriginalReduction || missedTargetCap) {
+        val pass1 = runPass(
+            output,
+            plan.targetHeight,
+            plan.videoBitrate,
+            plan.audioBitrate,
+            plan.targetFps,
+            passProgress = onProgress?.let { cb -> { p -> cb(p * 0.7f) } },
+        )
+        if (shouldRunPassTwo(pass1.length(), plan.targetBytes, originalSizeBytes)) {
             val pass2File = File(output.parentFile, "p2_${output.name}")
             val tightHeight = ((plan.targetHeight * 0.72f).toInt().coerceAtLeast(180) / 2) * 2
             val tightVideo = (plan.videoBitrate * 0.55f).toInt().coerceAtLeast(64_000)
             val pass2 = try {
-                runPass(pass2File, tightHeight, tightVideo, 48_000, minOf(plan.targetFps, 20))
+                runPass(
+                    pass2File,
+                    tightHeight,
+                    tightVideo,
+                    48_000,
+                    minOf(plan.targetFps, 20),
+                    passProgress = onProgress?.let { cb -> { p -> cb(0.7f + p * 0.3f) } },
+                )
             } catch (c: CancellationException) {
                 pass2File.delete()
                 throw c
@@ -453,6 +614,7 @@ object VideoCompressorEngine {
             }
             pass2File.delete()
         }
+        onProgress?.invoke(1f)
         return output
     }
 }

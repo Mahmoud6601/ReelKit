@@ -93,9 +93,22 @@ class MediaProcessingService : Service() {
             .setProgress(100, (progress * 100).toInt(), progress <= 0f)
             .addAction(0, getString(R.string.cancel), cancel)
             .build()
-        val type = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+        val type = when {
+            Build.VERSION.SDK_INT >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+            Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            else -> 0
+        }
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
         foregroundStarted = true
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        serviceScope.launch {
+            runCatching {
+                (application as com.reelkit.app.ReelKitApplication).container.processingJobs.cancel()
+            }
+            stopSafely(startId)
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

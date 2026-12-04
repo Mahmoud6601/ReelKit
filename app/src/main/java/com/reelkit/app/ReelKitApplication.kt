@@ -27,10 +27,21 @@ class ReelKitApplication : Application() {
                     if (f.name.startsWith("vault_source_") || f.name.endsWith(".part")) f.deleteRecursively()
                 }
             }
-            val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L
+            val shareCutoff = System.currentTimeMillis() - 60 * 60 * 1000L
             runCatching {
                 File(cacheDir, "share").listFiles()?.forEach { f ->
-                    if (f.lastModified() < cutoff) f.deleteRecursively()
+                    if (f.lastModified() < shareCutoff) f.deleteRecursively()
+                }
+            }
+            val outputCutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+            runCatching {
+                cacheDir.listFiles()?.forEach { f ->
+                    val staleOutput = f.name.startsWith("reelkit_") ||
+                        f.name.startsWith("voice_") ||
+                        f.name.startsWith("merged_") ||
+                        f.name.startsWith("audiogram_") ||
+                        f.name.startsWith("sticker_")
+                    if (staleOutput && f.lastModified() < outputCutoff) f.deleteRecursively()
                 }
             }
         }
