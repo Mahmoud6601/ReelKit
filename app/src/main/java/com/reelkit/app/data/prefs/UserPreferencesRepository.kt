@@ -1,6 +1,7 @@
 package com.reelkit.app.data.prefs
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -8,8 +9,14 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.reelkit.app.vault.VaultCrypto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import javax.crypto.SecretKey
 
 private val Context.userPreferencesDataStore by preferencesDataStore("reelkit_prefs")
 
@@ -24,12 +31,14 @@ data class UserPreferences(
     val vaultPinSalt: String? = null,
     val vaultFailedAttempts: Int = 0,
     val vaultLockoutUntilMs: Long = 0,
+    val vaultLockoutStreak: Int = 0,
     val vaultQ1Hash: String? = null,
     val vaultQ1Salt: String? = null,
     val vaultQ2Hash: String? = null,
     val vaultQ2Salt: String? = null,
     val vaultQ3Hash: String? = null,
     val vaultQ3Salt: String? = null,
+    val vaultCorrupted: Boolean = false,
     val whatsappTreeUri: String? = null,
     val whatsappBusinessTreeUri: String? = null,
     val customStatusTreeUri: String? = null,
@@ -43,21 +52,69 @@ data class UserPreferences(
 }
 
 class UserPreferencesRepository(private val context: Context) {
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun decryptSecret(raw: String?): Pair<String?, Boolean> {
+        if (raw == null) return null to false
+        return runCatching {
+            val key = VaultCrypto.prefsKey()
+            VaultCrypto.decryptString(raw, key) to false
+        }.getOrElse {
+            null to true
+        }
+    }
+
+    private fun encryptSecret(plain: String): String =
+        VaultCrypto.encryptString(plain, VaultCrypto.prefsKey())
+
     val preferences: Flow<UserPreferences> = context.userPreferencesDataStore.data.map { prefs ->
+        val rawSecrets = listOf(
+            Keys.pinHash to prefs[Keys.pinHash],
+            Keys.pinSalt to prefs[Keys.pinSalt],
+            Keys.q1Hash to prefs[Keys.q1Hash],
+            Keys.q1Salt to prefs[Keys.q1Salt],
+            Keys.q2Hash to prefs[Keys.q2Hash],
+            Keys.q2Salt to prefs[Keys.q2Salt],
+            Keys.q3Hash to prefs[Keys.q3Hash],
+            Keys.q3Salt to prefs[Keys.q3Salt],
+        )
+        val decoded = rawSecrets.map { (k, v) -> k to decryptSecret(v) }
+        val anyDecryptFailed = decoded.any { it.second.second }
+        val decryptedMap = decoded.associate { (k, res) -> k to res.first }
+
+        // Migrate any legacy plaintext secrets in-place on first read.
+        val needsMigration = !anyDecryptFailed && rawSecrets.any { (_, v) -> v != null && !VaultCrypto.isEncryptedString(v) }
+        if (needsMigration) {
+            ioScope.launch { migratePlaintextSecrets(rawSecrets) }
+        }
+
+        val pinHash = decryptedMap[Keys.pinHash]
+        val pinSalt = decryptedMap[Keys.pinSalt]
+        val halfPin = (pinHash == null) != (pinSalt == null)
+
+        val qFields = listOf(
+            decryptedMap[Keys.q1Hash], decryptedMap[Keys.q1Salt],
+            decryptedMap[Keys.q2Hash], decryptedMap[Keys.q2Salt],
+            decryptedMap[Keys.q3Hash], decryptedMap[Keys.q3Salt],
+        )
+        val halfRecovery = qFields.any { it != null } && qFields.any { it == null }
+
         UserPreferences(
             themeMode = prefs[Keys.theme]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.DARK,
             appLanguage = prefs[Keys.language]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: AppLanguage.SYSTEM,
             disclaimerAccepted = prefs[Keys.disclaimer] ?: false,
-            vaultPinHash = prefs[Keys.pinHash],
-            vaultPinSalt = prefs[Keys.pinSalt],
+            vaultPinHash = pinHash,
+            vaultPinSalt = pinSalt,
             vaultFailedAttempts = prefs[Keys.failedAttempts] ?: 0,
             vaultLockoutUntilMs = prefs[Keys.lockout] ?: 0,
-            vaultQ1Hash = prefs[Keys.q1Hash],
-            vaultQ1Salt = prefs[Keys.q1Salt],
-            vaultQ2Hash = prefs[Keys.q2Hash],
-            vaultQ2Salt = prefs[Keys.q2Salt],
-            vaultQ3Hash = prefs[Keys.q3Hash],
-            vaultQ3Salt = prefs[Keys.q3Salt],
+            vaultLockoutStreak = prefs[Keys.lockoutStreak] ?: 0,
+            vaultQ1Hash = decryptedMap[Keys.q1Hash],
+            vaultQ1Salt = decryptedMap[Keys.q1Salt],
+            vaultQ2Hash = decryptedMap[Keys.q2Hash],
+            vaultQ2Salt = decryptedMap[Keys.q2Salt],
+            vaultQ3Hash = decryptedMap[Keys.q3Hash],
+            vaultQ3Salt = decryptedMap[Keys.q3Salt],
+            vaultCorrupted = anyDecryptFailed || halfPin || halfRecovery,
             whatsappTreeUri = prefs[Keys.whatsappTree],
             whatsappBusinessTreeUri = prefs[Keys.businessTree],
             customStatusTreeUri = prefs[Keys.customTree],
@@ -66,17 +123,48 @@ class UserPreferencesRepository(private val context: Context) {
         )
     }
 
+    private suspend fun migratePlaintextSecrets(snapshot: List<Pair<Preferences.Key<String>, String?>>) {
+        runCatching {
+            val key: SecretKey = VaultCrypto.prefsKey()
+            context.userPreferencesDataStore.edit { mutable ->
+                snapshot.forEach { (k, _) ->
+                    val current = mutable[k]
+                    if (current != null && !VaultCrypto.isEncryptedString(current)) {
+                        mutable[k] = VaultCrypto.encryptString(current, key)
+                    }
+                }
+            }
+        }
+    }
+
     suspend fun setTheme(value: ThemeMode) = context.userPreferencesDataStore.edit { it[Keys.theme] = value.name }
     suspend fun setLanguage(value: AppLanguage) = context.userPreferencesDataStore.edit { it[Keys.language] = value.name }
     suspend fun setDisclaimerAccepted(value: Boolean) = context.userPreferencesDataStore.edit { it[Keys.disclaimer] = value }
-    suspend fun setVaultPin(hash: String, salt: String) = context.userPreferencesDataStore.edit {
-        it[Keys.pinHash] = hash
-        it[Keys.pinSalt] = salt
+
+    suspend fun setVaultPin(hash: String, salt: String) {
+        val encHash = encryptSecret(hash)
+        val encSalt = encryptSecret(salt)
+        context.userPreferencesDataStore.edit {
+            it[Keys.pinHash] = encHash
+            it[Keys.pinSalt] = encSalt
+        }
     }
-    suspend fun setVaultAttempts(attempts: Int, lockoutUntilMs: Long) = context.userPreferencesDataStore.edit {
-        it[Keys.failedAttempts] = attempts
-        it[Keys.lockout] = lockoutUntilMs
+
+    suspend fun clearVaultPinOnly() = context.userPreferencesDataStore.edit {
+        it.remove(Keys.pinHash)
+        it.remove(Keys.pinSalt)
+        it.remove(Keys.failedAttempts)
+        it.remove(Keys.lockout)
+        it.remove(Keys.lockoutStreak)
     }
+
+    suspend fun setVaultAttempts(attempts: Int, lockoutUntilMs: Long, lockoutStreak: Int = 0) =
+        context.userPreferencesDataStore.edit {
+            it[Keys.failedAttempts] = attempts
+            it[Keys.lockout] = lockoutUntilMs
+            it[Keys.lockoutStreak] = lockoutStreak
+        }
+
     suspend fun setVaultRecovery(
         q1Hash: String,
         q1Salt: String,
@@ -84,14 +172,25 @@ class UserPreferencesRepository(private val context: Context) {
         q2Salt: String,
         q3Hash: String,
         q3Salt: String,
-    ) = context.userPreferencesDataStore.edit {
-        it[Keys.q1Hash] = q1Hash
-        it[Keys.q1Salt] = q1Salt
-        it[Keys.q2Hash] = q2Hash
-        it[Keys.q2Salt] = q2Salt
-        it[Keys.q3Hash] = q3Hash
-        it[Keys.q3Salt] = q3Salt
+    ) {
+        val e1h = encryptSecret(q1Hash); val e1s = encryptSecret(q1Salt)
+        val e2h = encryptSecret(q2Hash); val e2s = encryptSecret(q2Salt)
+        val e3h = encryptSecret(q3Hash); val e3s = encryptSecret(q3Salt)
+        context.userPreferencesDataStore.edit {
+            it[Keys.q1Hash] = e1h; it[Keys.q1Salt] = e1s
+            it[Keys.q2Hash] = e2h; it[Keys.q2Salt] = e2s
+            it[Keys.q3Hash] = e3h; it[Keys.q3Salt] = e3s
+        }
     }
+
+    suspend fun clearVaultAll() = context.userPreferencesDataStore.edit {
+        it.remove(Keys.pinHash); it.remove(Keys.pinSalt)
+        it.remove(Keys.failedAttempts); it.remove(Keys.lockout); it.remove(Keys.lockoutStreak)
+        it.remove(Keys.q1Hash); it.remove(Keys.q1Salt)
+        it.remove(Keys.q2Hash); it.remove(Keys.q2Salt)
+        it.remove(Keys.q3Hash); it.remove(Keys.q3Salt)
+    }
+
     suspend fun setWhatsAppTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.whatsappTree) else it[Keys.whatsappTree] = uri }
     suspend fun setWhatsAppBusinessTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.businessTree) else it[Keys.businessTree] = uri }
     suspend fun setCustomStatusTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.customTree) else it[Keys.customTree] = uri }
@@ -106,6 +205,7 @@ class UserPreferencesRepository(private val context: Context) {
         val pinSalt = stringPreferencesKey("vault_pin_salt")
         val failedAttempts = intPreferencesKey("vault_failed_attempts")
         val lockout = longPreferencesKey("vault_lockout_until_ms")
+        val lockoutStreak = intPreferencesKey("vault_lockout_streak")
         val q1Hash = stringPreferencesKey("vault_q1_hash")
         val q1Salt = stringPreferencesKey("vault_q1_salt")
         val q2Hash = stringPreferencesKey("vault_q2_hash")

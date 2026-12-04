@@ -282,7 +282,7 @@
     <string name="vault_recovery_q3">ما هو فيلمك أو كتابك المفضل؟</string>
     <string name="vault_answer_hint">إجابتك</string>
     <string name="vault_save_recovery">حفظ أسئلة الأمان</string>
-    <string name="vault_answers_short">يرجى الإجابة عن الأسئلة الثلاثة (حرفان على الأقل لكل سؤال).</string>
+    <string name="vault_answers_short">يرجى الإجابة عن الأسئلة الثلاثة (3 أحرف على الأقل لكل سؤال).</string>
     <string name="vault_forgot_pin">نسيت رمز الدخول؟</string>
     <string name="vault_recover_title">استعادة رمز الخزنة</string>
     <string name="vault_verify_answers">تحقق من الإجابات</string>
@@ -300,4 +300,9 @@
     <string name="ad_privacy_title">خصوصية الإعلانات</string>
     <string name="ad_privacy_subtitle">إدارة تفضيلات موافقتك على الإعلانات المخصصة.</string>
     <string name="ad_privacy_manage">إدارة خصوصية الإعلانات</string>
+    <string name="vault_corrupted_title">بيانات الخزنة تالفة</string>
+    <string name="vault_corrupted_desc">تعذر فك تشفير أو التحقق من بيانات أمان الخزنة المحفوظة. أعد ضبط الخزنة لإنشاء رمز جديد (سيؤدي ذلك إلى حذف ملفات الخزنة المشفرة الحالية).</string>
+    <string name="vault_reset">إعادة ضبط الخزنة</string>
+    <string name="vault_reset_confirm">سيؤدي هذا إلى مسح رمز الدخول وأسئلة الأمان والملفات المشفرة داخل الخزنة نهائياً. هل تريد المتابعة؟</string>
+    <string name="vault_auth_required">افتح قفل الجهاز للوصول إلى مفتاح الخزنة</string>
 </resources>

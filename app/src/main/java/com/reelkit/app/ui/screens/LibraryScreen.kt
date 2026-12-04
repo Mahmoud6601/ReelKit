@@ -350,8 +350,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                     try {
                                         output.parentFile?.mkdirs()
                                         File(output.parentFile, ".nomedia").createNewFile()
-                                        VaultCrypto.encrypt(source, output)
-                                        existingFile?.delete()
+                                        VaultCrypto.encrypt(source, output, context)
                                         output
                                     } catch (t: Throwable) {
                                         output.delete()
@@ -360,9 +359,15 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                         tempSource?.delete()
                                     }
                                 }
-                                container.database.mediaDao().upsert(
-                                    item.copy(filePath = target.absolutePath, uriString = Uri.fromFile(target).toString(), isInVault = true),
-                                )
+                                try {
+                                    container.database.mediaDao().upsert(
+                                        item.copy(filePath = target.absolutePath, uriString = Uri.fromFile(target).toString(), isInVault = true),
+                                    )
+                                } catch (t: Throwable) {
+                                    withContext(Dispatchers.IO) { target.delete() }
+                                    throw t
+                                }
+                                withContext(Dispatchers.IO) { item.filePath?.let(::File)?.takeIf { it.isFile }?.delete() }
                                 val origUri = item.uriString.toUri()
                                 if (Build.VERSION.SDK_INT >= 30 && origUri.authority == MediaStore.AUTHORITY) {
                                     deleteOriginal = origUri

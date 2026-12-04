@@ -1,16 +1,22 @@
 package com.reelkit.app.vault
 
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.UserNotAuthenticatedException
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.security.KeyStore
+import java.util.Base64
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -19,14 +25,25 @@ import javax.crypto.spec.GCMParameterSpec
 
 object VaultCrypto {
     private const val ALIAS = "reelkit_vault_master_key"
+    private const val AUTH_ALIAS = "reelkit_vault_master_key_auth"
+    private const val PREFS_ALIAS = "reelkit_vault_prefs_key"
     const val CHUNK_SIZE = 64 * 1024
     private const val TAG_BITS = 128
+    private const val AUTH_VALIDITY_SECONDS = 30
+    private const val ENC_STRING_PREFIX = "enc1:"
     private val MAGIC_V1 = byteArrayOf(0x52, 0x4b, 0x56, 0x31) // RKV1
     private val MAGIC_V2 = byteArrayOf(0x52, 0x4b, 0x56, 0x32) // RKV2
 
-    private fun masterKey(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+    private fun keyStore(): KeyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+
+    fun isDeviceSecure(context: Context): Boolean =
+        runCatching { context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true }.getOrDefault(false)
+
+    private fun existingKey(alias: String): SecretKey? =
+        runCatching { keyStore().getKey(alias, null) as? SecretKey }.getOrNull()
+
+    private fun legacyMasterKey(): SecretKey {
+        existingKey(ALIAS)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
         generator.init(
             KeyGenParameterSpec.Builder(
@@ -41,9 +58,80 @@ object VaultCrypto {
         return generator.generateKey()
     }
 
-    fun encrypt(input: File, output: File) = encrypt(input, output, masterKey())
+    private fun authBoundMasterKey(): SecretKey {
+        existingKey(AUTH_ALIAS)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val builder = KeyGenParameterSpec.Builder(
+            AUTH_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(true)
+        if (Build.VERSION.SDK_INT >= 30) {
+            builder.setUserAuthenticationParameters(
+                AUTH_VALIDITY_SECONDS,
+                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            builder.setUserAuthenticationValidityDurationSeconds(AUTH_VALIDITY_SECONDS)
+        }
+        generator.init(builder.build())
+        return generator.generateKey()
+    }
 
-    fun encrypt(input: InputStream, output: File, key: SecretKey = masterKey()): Long {
+    private fun masterKey(context: Context? = null): SecretKey {
+        if (context != null && isDeviceSecure(context)) {
+            runCatching { return authBoundMasterKey() }
+        }
+        return legacyMasterKey()
+    }
+
+    fun prefsKey(): SecretKey {
+        existingKey(PREFS_ALIAS)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                PREFS_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    fun encryptString(plain: String, key: SecretKey): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        val iv = cipher.iv
+        require(iv.size == 12) { "Unexpected IV length" }
+        val ciphertext = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val packed = ByteBuffer.allocate(iv.size + ciphertext.size).put(iv).put(ciphertext).array()
+        return ENC_STRING_PREFIX + Base64.getEncoder().encodeToString(packed)
+    }
+
+    fun decryptString(stored: String, key: SecretKey): String {
+        if (!stored.startsWith(ENC_STRING_PREFIX)) return stored
+        val raw = Base64.getDecoder().decode(stored.removePrefix(ENC_STRING_PREFIX))
+        require(raw.size > 12 + 16) { "Corrupt encrypted preference" }
+        val iv = raw.copyOfRange(0, 12)
+        val ciphertext = raw.copyOfRange(12, raw.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+        return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+    }
+
+    fun isEncryptedString(value: String?): Boolean = value?.startsWith(ENC_STRING_PREFIX) == true
+
+    fun encrypt(input: File, output: File, context: Context? = null) = encrypt(input, output, masterKey(context))
+
+    fun encrypt(input: InputStream, output: File, key: SecretKey? = null, context: Context? = null): Long {
+        val resolvedKey = key ?: masterKey(context)
         var totalRead = 0L
         val counting = object : InputStream() {
             override fun read(): Int {
@@ -62,7 +150,7 @@ object VaultCrypto {
         }
         try {
             output.parentFile?.mkdirs()
-            output.outputStream().use { encrypt(counting, it, key) }
+            output.outputStream().use { encrypt(counting, it, resolvedKey) }
             return totalRead
         } catch (t: Throwable) {
             output.delete()
@@ -79,7 +167,38 @@ object VaultCrypto {
         }
     }
 
-    fun decrypt(input: File, output: File) = decrypt(input, output, masterKey())
+    fun decrypt(input: File, output: File, context: Context? = null) {
+        val deviceSecure = context != null && isDeviceSecure(context)
+        val authKey = if (deviceSecure) runCatching { authBoundMasterKey() }.getOrNull() else existingKey(AUTH_ALIAS)
+        val legacyKey = existingKey(ALIAS)
+        val candidates = buildList {
+            if (authKey != null) add(authKey to true)
+            if (legacyKey != null) add(legacyKey to false)
+        }.ifEmpty { listOf(legacyMasterKey() to false) }
+
+        var lastError: Throwable? = null
+        for ((candidateKey, isAuthCandidate) in candidates) {
+            try {
+                val wasV1 = decryptAndUpgradeV1(input, output, candidateKey)
+                // If decrypted under legacy key on a secure device, transparently migrate file to auth-bound key as V2.
+                if (!isAuthCandidate && deviceSecure && authKey != null) {
+                    reencryptAtomically(output, input, authKey)
+                } else if (wasV1) {
+                    // Already upgraded inside decryptAndUpgradeV1.
+                }
+                return
+            } catch (e: UserNotAuthenticatedException) {
+                throw e
+            } catch (t: Throwable) {
+                lastError = t
+                if (!isAuthFailed(t)) throw t
+            }
+        }
+        throw lastError ?: AEADBadTagException("Unable to decrypt vault item")
+    }
+
+    private fun isAuthFailed(t: Throwable): Boolean =
+        t is AEADBadTagException || t.cause is AEADBadTagException
 
     fun decrypt(input: File, output: File, key: SecretKey) {
         try {
@@ -87,6 +206,37 @@ object VaultCrypto {
         } catch (t: Throwable) {
             output.delete()
             throw t
+        }
+    }
+
+    /**
+     * Decrypts [encryptedFile] to [output] and, when the stored format is V1, upgrades [encryptedFile]
+     * in-place to V2 atomically. Returns true if the file was upgraded from V1.
+     */
+    fun decryptAndUpgradeV1(encryptedFile: File, output: File, key: SecretKey): Boolean {
+        val header = ByteArray(4)
+        encryptedFile.inputStream().use { ins ->
+            val read = ins.read(header)
+            if (read < 4) throw AEADBadTagException("Truncated vault file")
+        }
+        val wasV1 = header.contentEquals(MAGIC_V1)
+        decrypt(encryptedFile, output, key)
+        if (wasV1) {
+            reencryptAtomically(output, encryptedFile, key)
+        }
+        return wasV1
+    }
+
+    private fun reencryptAtomically(plainFile: File, targetEncrypted: File, key: SecretKey) {
+        val tmp = File(targetEncrypted.parentFile, "${targetEncrypted.name}.v2tmp")
+        try {
+            encrypt(plainFile, tmp, key)
+            if (!tmp.renameTo(targetEncrypted)) {
+                tmp.copyTo(targetEncrypted, overwrite = true)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {
+            tmp.delete()
         }
     }
 
@@ -105,7 +255,6 @@ object VaultCrypto {
                 count += n
             }
             if (count == 0 && index > 0) break
-            // Peek 1 byte to know deterministically whether any bytes follow this chunk.
             bufferedInput.mark(1)
             val hasMore = count == CHUNK_SIZE && bufferedInput.read() >= 0
             if (hasMore) bufferedInput.reset()
@@ -130,42 +279,48 @@ object VaultCrypto {
     fun decrypt(input: InputStream, output: OutputStream, key: SecretKey) {
         val data = DataInputStream(BufferedInputStream(input))
         val magic = ByteArray(4)
-        data.readFully(magic)
-        val isV2 = when {
-            magic.contentEquals(MAGIC_V2) -> true
-            magic.contentEquals(MAGIC_V1) -> false
-            else -> throw IllegalArgumentException("Invalid vault file")
+        try {
+            data.readFully(magic)
+            val isV2 = when {
+                magic.contentEquals(MAGIC_V2) -> true
+                magic.contentEquals(MAGIC_V1) -> false
+                else -> throw IllegalArgumentException("Invalid vault file")
+            }
+            require(data.readInt() == CHUNK_SIZE) { "Unsupported vault format" }
+            var index = 0L
+            var lastChunkSeen = false
+            val sink = BufferedOutputStream(output)
+            while (true) {
+                val ivLength = data.read()
+                if (ivLength < 0) break
+                if (isV2 && lastChunkSeen) throw AEADBadTagException("Unexpected trailing data after final chunk")
+                require(ivLength == 12) { "Invalid IV" }
+                val iv = ByteArray(ivLength)
+                data.readFully(iv)
+                val isLast = if (isV2) {
+                    val flag = data.read()
+                    require(flag == 0 || flag == 1) { "Invalid chunk finality marker" }
+                    flag == 1
+                } else false
+                val cipherSize = data.readInt()
+                val plainSize = cipherSize - 16
+                require(plainSize in 0..CHUNK_SIZE && cipherSize == plainSize + 16) { "Invalid chunk" }
+                val encrypted = ByteArray(cipherSize)
+                data.readFully(encrypted)
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
+                cipher.updateAAD(if (isV2) aadV2(index, plainSize, isLast) else aadV1(index, plainSize))
+                sink.write(cipher.doFinal(encrypted))
+                index++
+                if (isLast) lastChunkSeen = true
+            }
+            if ((isV2 && !lastChunkSeen) || (!isV2 && index == 0L)) {
+                throw AEADBadTagException("Truncated vault file")
+            }
+            sink.flush()
+        } catch (_: EOFException) {
+            throw AEADBadTagException("Truncated vault file")
         }
-        require(data.readInt() == CHUNK_SIZE) { "Unsupported vault format" }
-        var index = 0L
-        var lastChunkSeen = false
-        val sink = BufferedOutputStream(output)
-        while (true) {
-            val ivLength = data.read()
-            if (ivLength < 0) break
-            if (isV2 && lastChunkSeen) throw AEADBadTagException("Unexpected trailing data after final chunk")
-            require(ivLength == 12) { "Invalid IV" }
-            val iv = ByteArray(ivLength)
-            data.readFully(iv)
-            val isLast = if (isV2) {
-                val flag = data.read()
-                require(flag == 0 || flag == 1) { "Invalid chunk finality marker" }
-                flag == 1
-            } else false
-            val cipherSize = data.readInt()
-            val plainSize = cipherSize - 16
-            require(plainSize in 0..CHUNK_SIZE && cipherSize == plainSize + 16) { "Invalid chunk" }
-            val encrypted = ByteArray(cipherSize)
-            data.readFully(encrypted)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, iv))
-            cipher.updateAAD(if (isV2) aadV2(index, plainSize, isLast) else aadV1(index, plainSize))
-            sink.write(cipher.doFinal(encrypted))
-            index++
-            if (isLast) lastChunkSeen = true
-        }
-        if (isV2 && !lastChunkSeen) throw AEADBadTagException("Truncated vault file")
-        sink.flush()
     }
 
     private fun aadV1(index: Long, size: Int) =

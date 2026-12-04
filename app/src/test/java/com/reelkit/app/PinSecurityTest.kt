@@ -47,4 +47,37 @@ class PinSecurityTest {
         assertTrue(PinSecurity.verifyAnswer("النصر الابتدائية", arSalt, arHash))
         assertFalse(PinSecurity.verifyAnswer("السلام", arSalt, arHash))
     }
+
+    @Test fun encodedPinHashesAt600kAndSupportsLegacy100kRehash() {
+        val salt = PinSecurity.generateSalt()
+        val v2Encoded = PinSecurity.hashPinEncoded("135790", salt)
+        assertTrue(v2Encoded.startsWith("v2:600000:"))
+        val okV2 = PinSecurity.verifyEncodedPin("135790", salt, v2Encoded)
+        assertTrue(okV2.matched)
+        assertFalse(okV2.needsRehash)
+
+        val legacyBytes = PinSecurity.hashPin("135790", salt, PinSecurity.LEGACY_PBKDF2_ITERATIONS)
+        val legacyBase64 = java.util.Base64.getEncoder().encodeToString(legacyBytes)
+        val okLegacy = PinSecurity.verifyEncodedPin("135790", salt, legacyBase64)
+        assertTrue(okLegacy.matched)
+        assertTrue(okLegacy.needsRehash)
+        assertFalse(PinSecurity.verifyEncodedPin("000000", salt, legacyBase64).matched)
+    }
+
+    @Test fun escalatingLockoutFollowsLadder() {
+        assertEquals(30_000L, PinSecurity.lockoutDurationMs(1))
+        assertEquals(60_000L, PinSecurity.lockoutDurationMs(2))
+        assertEquals(300_000L, PinSecurity.lockoutDurationMs(3))
+        assertEquals(900_000L, PinSecurity.lockoutDurationMs(4))
+        assertEquals(900_000L, PinSecurity.lockoutDurationMs(9))
+    }
+
+    @Test fun arabicRecoveryAnswersNormalizeAndEnforceMinLength3() {
+        assertEquals(3, PinSecurity.MIN_RECOVERY_ANSWER_LENGTH)
+        val salt = PinSecurity.generateSalt()
+        assertFalse(PinSecurity.verifyAnswer("ab", salt, PinSecurity.hashAnswer("ab", salt)))
+        val arHash = PinSecurity.hashAnswerEncoded("مَدْرَسَةُ الْأَمَلِ الكبرى", salt)
+        assertTrue(PinSecurity.verifyEncodedAnswer("مدرسه الامل الكبري", salt, arHash).matched)
+        assertTrue(PinSecurity.verifyEncodedAnswer("مدرسة  الإمل  الكبرى", salt, arHash).matched)
+    }
 }

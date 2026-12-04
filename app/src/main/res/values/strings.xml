@@ -274,7 +274,7 @@
     <string name="vault_recovery_q3">What is your favorite movie or book?</string>
     <string name="vault_answer_hint">Your answer</string>
     <string name="vault_save_recovery">Save recovery questions</string>
-    <string name="vault_answers_short">Please answer all 3 questions (at least 2 characters each).</string>
+    <string name="vault_answers_short">Please answer all 3 questions (at least 3 characters each).</string>
     <string name="vault_forgot_pin">Forgot PIN?</string>
     <string name="vault_recover_title">Recover Vault PIN</string>
     <string name="vault_verify_answers">Verify answers</string>
@@ -292,4 +292,9 @@
     <string name="ad_privacy_title">Ad privacy</string>
     <string name="ad_privacy_subtitle">Manage your consent preferences for personalized ads.</string>
     <string name="ad_privacy_manage">Manage ad privacy</string>
+    <string name="vault_corrupted_title">Vault data corrupted</string>
+    <string name="vault_corrupted_desc">Stored vault credentials could not be verified or decrypted. Reset the vault to create a new PIN (existing encrypted vault files will be removed).</string>
+    <string name="vault_reset">Reset vault</string>
+    <string name="vault_reset_confirm">This will erase your current PIN, recovery questions, and encrypted vault files permanently. Continue?</string>
+    <string name="vault_auth_required">Unlock your device to access the Vault key</string>
 </resources>

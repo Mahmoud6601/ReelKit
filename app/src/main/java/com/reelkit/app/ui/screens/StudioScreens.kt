@@ -495,15 +495,24 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     }
 
     if (showOwnership) {
-        InformationDialog(stringResource(R.string.ownership), stringResource(R.string.ownership_detail), stringResource(R.string.disclaimer_accept)) {
-            showOwnership = false
-            scope.launch { container.preferences.setDisclaimerAccepted(true) }
-        }
+        InformationDialog(
+            title = stringResource(R.string.ownership),
+            detail = stringResource(R.string.ownership_detail),
+            confirmLabel = stringResource(R.string.disclaimer_accept),
+            onDismiss = { showOwnership = false },
+            onConfirm = {
+                showOwnership = false
+                scope.launch { container.preferences.setDisclaimerAccepted(true) }
+            },
+        )
     }
     if (showPrivacy) {
-        InformationDialog(stringResource(R.string.privacy), stringResource(R.string.privacy_detail), stringResource(R.string.close)) {
-            showPrivacy = false
-        }
+        InformationDialog(
+            title = stringResource(R.string.privacy),
+            detail = stringResource(R.string.privacy_detail),
+            confirmLabel = stringResource(R.string.close),
+            onDismiss = { showPrivacy = false },
+        )
     }
 }
 
@@ -516,12 +525,18 @@ private fun SettingChoice(label: String, selected: Boolean, onClick: () -> Unit)
 }
 
 @Composable
-private fun InformationDialog(title: String, detail: String, confirmLabel: String, onDismiss: () -> Unit) {
+private fun InformationDialog(
+    title: String,
+    detail: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit = onDismiss,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { Text(detail) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(confirmLabel) } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(confirmLabel) } },
     )
 }
 

@@ -41,6 +41,9 @@ interface MediaDao {
     @Query("DELETE FROM media_items WHERE id = :id")
     suspend fun delete(id: Long)
 
+    @Query("DELETE FROM media_items WHERE isInVault = 1")
+    suspend fun deleteVaultItems()
+
     @Query("UPDATE media_items SET collectionId=:collectionId WHERE id=:id")
     suspend fun moveToCollection(id: Long, collectionId: Long?)
 
