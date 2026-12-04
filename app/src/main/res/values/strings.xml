@@ -289,4 +289,7 @@
     <string name="job_already_running">Another processing task is currently running.</string>
     <string name="delete_collection_confirm">Delete this collection and unassign its items?</string>
     <string name="sticker_spec_ok">Ready for WhatsApp (512 × 512, ≤500 KB)</string>
+    <string name="ad_privacy_title">Ad privacy</string>
+    <string name="ad_privacy_subtitle">Manage your consent preferences for personalized ads.</string>
+    <string name="ad_privacy_manage">Manage ad privacy</string>
 </resources>

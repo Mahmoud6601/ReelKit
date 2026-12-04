@@ -25,6 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
@@ -50,6 +51,7 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val online = remember(context) { AdManager.isOnline(context) }
+    val canRequestAds by ConsentManager.canRequestAds.collectAsStateWithLifecycle()
     var adFailed by remember { mutableStateOf(false) }
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
 
@@ -65,7 +67,7 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
 
-    if (online && !adFailed) {
+    if (online && canRequestAds && !adFailed) {
         BoxWithConstraints(
             modifier = modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
@@ -140,7 +142,7 @@ object AdManager {
 
     fun preloadInterstitial(context: Context) {
         val appContext = context.applicationContext
-        if (preloadedInterstitial != null || loadingInterstitial || !isOnline(appContext)) return
+        if (!ConsentManager.canRequestAds.value || preloadedInterstitial != null || loadingInterstitial || !isOnline(appContext)) return
         loadingInterstitial = true
         CoroutineScope(Dispatchers.Main.immediate).launch {
             InterstitialAd.load(
@@ -166,7 +168,7 @@ object AdManager {
 
     fun preloadRewarded(context: Context) {
         val appContext = context.applicationContext
-        if (preloadedRewarded != null || loadingRewarded || !isOnline(appContext)) return
+        if (!ConsentManager.canRequestAds.value || preloadedRewarded != null || loadingRewarded || !isOnline(appContext)) return
         loadingRewarded = true
         CoroutineScope(Dispatchers.Main.immediate).launch {
             RewardedAd.load(
@@ -190,20 +192,25 @@ object AdManager {
         }
     }
 
+    suspend fun showInterstitialBeforeAction(context: Context, action: () -> Unit) {
+        (context as? Activity)?.let { maybeShowInterstitial(it) }
+        action()
+    }
+
     suspend fun maybeShowInterstitial(activity: Activity): Boolean = withContext(Dispatchers.Main.immediate) {
-        if (activity.isFinishing || activity.isDestroyed) return@withContext false
+        if (!ConsentManager.canRequestAds.value || activity.isFinishing || activity.isDestroyed) return@withContext false
         val app = activity.application as? ReelKitApplication ?: return@withContext false
         val online = isOnline(activity)
         val now = System.currentTimeMillis()
         val lastShown = app.container.preferences.preferences.first().lastInterstitialTimestampMs
         val ad = preloadedInterstitial
-        if (!shouldShowInterstitial(now, lastShown, AdConfig.INTERSTITIAL_COOLDOWN_MS, ad != null, online)) {
+        if (ad == null || !shouldShowInterstitial(now, lastShown, AdConfig.INTERSTITIAL_COOLDOWN_MS, hasLoadedAd = true, isOnline = online)) {
             if (ad == null) preloadInterstitial(activity)
             return@withContext false
         }
         preloadedInterstitial = null
         suspendCancellableCoroutine { continuation ->
-            ad!!.fullScreenContentCallback = object : FullScreenContentCallback() {
+            ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                 override fun onAdShowedFullScreenContent() {
                     CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(now) }
                 }
@@ -229,7 +236,7 @@ object AdManager {
         onDismissedWithoutReward: () -> Unit,
         onUnavailable: () -> Unit,
     ) {
-        if (activity.isFinishing || activity.isDestroyed || !isOnline(activity)) {
+        if (!ConsentManager.canRequestAds.value || activity.isFinishing || activity.isDestroyed || !isOnline(activity)) {
             onUnavailable()
             return
         }

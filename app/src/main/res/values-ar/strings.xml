@@ -297,4 +297,7 @@
     <string name="job_already_running">توجد عملية معالجة أخرى قيد التشغيل حاليًا.</string>
     <string name="delete_collection_confirm">حذف هذه المجموعة وإلغاء ربط عناصرها؟</string>
     <string name="sticker_spec_ok">جاهز لواتساب (512 × 512 · ≤500 كيلوبايت)</string>
+    <string name="ad_privacy_title">خصوصية الإعلانات</string>
+    <string name="ad_privacy_subtitle">إدارة تفضيلات موافقتك على الإعلانات المخصصة.</string>
+    <string name="ad_privacy_manage">إدارة خصوصية الإعلانات</string>
 </resources>

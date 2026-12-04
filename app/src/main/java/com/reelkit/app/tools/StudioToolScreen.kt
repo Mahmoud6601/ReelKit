@@ -446,7 +446,16 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                     OutlinedButton(onClick = { scope.launch { saveAndConfirm(context, listOf(activePart), SavedMediaKind.VIDEO, route.path, snackbarHostState) } }, modifier = Modifier.weight(1f)) {
                                         Text(stringResource(R.string.save))
                                     }
-                                    Button(onClick = { MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, activePart), "video/mp4") }, modifier = Modifier.weight(1f)) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                AdManager.showInterstitialBeforeAction(context) {
+                                                    MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, activePart), "video/mp4")
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    ) {
                                         Text(stringResource(R.string.share))
                                     }
                                 }
@@ -455,7 +464,16 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 OutlinedButton(onClick = { scope.launch { saveAndConfirm(context, existingParts, SavedMediaKind.VIDEO, route.path, snackbarHostState) } }, modifier = Modifier.weight(1f)) {
                                     Text(stringResource(R.string.save_all))
                                 }
-                                Button(onClick = { MediaStoreSaver.shareFiles(context, existingParts.map { MediaStoreSaver.shareUriForFile(context, it) }, "video/mp4") }, modifier = Modifier.weight(1f)) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            AdManager.showInterstitialBeforeAction(context) {
+                                                MediaStoreSaver.shareFiles(context, existingParts.map { MediaStoreSaver.shareUriForFile(context, it) }, "video/mp4")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                ) {
                                     Text(stringResource(R.string.share_all_in_order))
                                 }
                             }
@@ -506,15 +524,19 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             }
                             Button(
                                 onClick = {
-                                    MediaStoreSaver.shareFile(
-                                        context,
-                                        MediaStoreSaver.shareUriForFile(context, completedOutput),
-                                        if (chosenKind == SavedMediaKind.IMAGE) {
-                                            if (png) "image/png" else "image/jpeg"
-                                        } else if (chosenKind == SavedMediaKind.AUDIO) {
-                                            if (completedOutput.extension.equals("mp3", true)) "audio/mpeg" else "audio/mp4"
-                                        } else "video/mp4",
-                                    )
+                                    scope.launch {
+                                        AdManager.showInterstitialBeforeAction(context) {
+                                            MediaStoreSaver.shareFile(
+                                                context,
+                                                MediaStoreSaver.shareUriForFile(context, completedOutput),
+                                                if (chosenKind == SavedMediaKind.IMAGE) {
+                                                    if (png) "image/png" else "image/jpeg"
+                                                } else if (chosenKind == SavedMediaKind.AUDIO) {
+                                                    if (completedOutput.extension.equals("mp3", true)) "audio/mpeg" else "audio/mp4"
+                                                } else "video/mp4",
+                                            )
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f),
                             ) { Text(stringResource(R.string.share)) }

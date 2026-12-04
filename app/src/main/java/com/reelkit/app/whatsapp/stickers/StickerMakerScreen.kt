@@ -236,7 +236,13 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                 color = MaterialTheme.colorScheme.secondary,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, made.sticker), "image/webp") }) {
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        AdManager.showInterstitialBeforeAction(context) {
+                                            MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, made.sticker), "image/webp")
+                                        }
+                                    }
+                                }) {
                                     Text(stringResource(R.string.share))
                                 }
                                 TextButton(onClick = {

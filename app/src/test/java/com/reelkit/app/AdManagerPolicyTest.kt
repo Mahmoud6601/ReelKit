@@ -16,4 +16,11 @@ class AdManagerPolicyTest {
         assertFalse(AdManager.shouldShowInterstitial(nowMs = last + cooldown - 1, lastShownMs = last, cooldownMs = cooldown, hasLoadedAd = true, isOnline = true))
         assertTrue(AdManager.shouldShowInterstitial(nowMs = last + cooldown, lastShownMs = last, cooldownMs = cooldown, hasLoadedAd = true, isOnline = true))
     }
+
+    @Test fun debugBuildUsesGoogleTestAdUnits() {
+        val testPrefix = "ca-app-pub-3940256099942544/"
+        assertTrue(AdConfig.BANNER.startsWith(testPrefix))
+        assertTrue(AdConfig.INTERSTITIAL.startsWith(testPrefix))
+        assertTrue(AdConfig.REWARDED.startsWith(testPrefix))
+    }
 }

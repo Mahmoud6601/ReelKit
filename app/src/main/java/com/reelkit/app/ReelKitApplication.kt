@@ -1,8 +1,6 @@
 package com.reelkit.app
 
 import android.app.Application
-import com.google.android.gms.ads.MobileAds
-import com.reelkit.app.ads.AdManager
 import com.reelkit.app.di.AppContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,10 +17,6 @@ class ReelKitApplication : Application() {
         super.onCreate()
         container = AppContainer(this)
         cleanupStaleCache()
-        MobileAds.initialize(this) {
-            AdManager.preloadInterstitial(this)
-            AdManager.preloadRewarded(this)
-        }
     }
 
     private fun cleanupStaleCache() {

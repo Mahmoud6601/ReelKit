@@ -281,11 +281,15 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                         ) { Text(stringResource(R.string.save)) }
                         OutlinedButton(
                             onClick = {
-                                MediaStoreSaver.shareFile(
-                                    context,
-                                    MediaStoreSaver.shareUriForFile(context, file),
-                                    if (isVideo) "video/mp4" else "audio/*",
-                                )
+                                scope.launch {
+                                    AdManager.showInterstitialBeforeAction(context) {
+                                        MediaStoreSaver.shareFile(
+                                            context,
+                                            MediaStoreSaver.shareUriForFile(context, file),
+                                            if (isVideo) "video/mp4" else "audio/*",
+                                        )
+                                    }
+                                }
                             },
                             modifier = Modifier.weight(1f),
                         ) { Text(stringResource(R.string.share)) }

@@ -1,5 +1,6 @@
 package com.reelkit.app.ui.screens
 
+import android.app.Activity
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -315,12 +316,16 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = {
-                        runCatching {
-                            val shareUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
-                                MediaStoreSaver.shareUriForFile(context, it)
-                            } ?: item.uriString.toUri()
-                            MediaStoreSaver.shareFile(context, shareUri, shareMimeForType(item.mediaType))
-                        }.onFailure { message = it.message }
+                        scope.launch {
+                            runCatching {
+                                val shareUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
+                                    MediaStoreSaver.shareUriForFile(context, it)
+                                } ?: item.uriString.toUri()
+                                com.reelkit.app.ads.AdManager.showInterstitialBeforeAction(context) {
+                                    MediaStoreSaver.shareFile(context, shareUri, shareMimeForType(item.mediaType))
+                                }
+                            }.onFailure { message = it.message }
+                        }
                     }) { Text(stringResource(R.string.share)) }
                     OutlinedButton(onClick = {
                         scope.launch {

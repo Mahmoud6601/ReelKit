@@ -11,4 +11,5 @@
 -keep class kotlinx.serialization.** { *; }
 -keep class com.reelkit.app.data.db.** { *; }
 -keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.android.ump.** { *; }
 -keep class com.reelkit.app.provider.WhatsAppStickerContentProvider { *; }

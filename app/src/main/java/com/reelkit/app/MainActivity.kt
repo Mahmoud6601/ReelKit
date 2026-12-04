@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.reelkit.app.ads.ConsentManager
 import com.reelkit.app.data.prefs.UserPreferences
 import com.reelkit.app.ui.navigation.ReelKitApp
 import com.reelkit.app.ui.theme.ReelKitTheme
@@ -20,6 +21,7 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) {
             sharedIntent = intent
         }
+        ConsentManager.gatherConsentAndInitializeAds(this)
         val container = (application as ReelKitApplication).container
         setContent {
             val preferences = container.preferences.preferences.collectAsStateWithLifecycle(initialValue = UserPreferences()).value

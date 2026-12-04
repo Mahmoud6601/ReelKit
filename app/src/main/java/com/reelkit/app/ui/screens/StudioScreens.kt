@@ -1,5 +1,6 @@
 package com.reelkit.app.ui.screens
 
+import android.app.Activity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -74,6 +75,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.ImageLoader
 import com.reelkit.app.BuildConfig
 import com.reelkit.app.R
+import com.reelkit.app.ads.ConsentManager
 import com.reelkit.app.data.db.MediaItemEntity
 import com.reelkit.app.data.prefs.AppLanguage
 import com.reelkit.app.data.prefs.ThemeMode
@@ -391,6 +393,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showPrivacy by remember { mutableStateOf(false) }
     var showOwnership by remember { mutableStateOf(false) }
+    val showPrivacyOptions by ConsentManager.privacyOptionsRequired.collectAsStateWithLifecycle()
     var cacheRevision by remember { mutableIntStateOf(0) }
     val cacheBytes by produceState(initialValue = 0L, cacheRevision, context) {
         value = withContext(Dispatchers.IO) { context.cacheDir.walkTopDown().sumOf { it.length() } }
@@ -453,6 +456,24 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(stringResource(R.string.clear_cache)) }
+                }
+            }
+            if (showPrivacyOptions) {
+                item {
+                    StudioCard {
+                        Text(stringResource(R.string.ad_privacy_title), style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.ad_privacy_subtitle), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(
+                            onClick = {
+                                (context as? Activity)?.let { activity ->
+                                    ConsentManager.showPrivacyOptionsForm(activity) { err ->
+                                        if (err != null) scope.launch { snackbarHostState.showSnackbar(err) }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(stringResource(R.string.ad_privacy_manage)) }
+                    }
                 }
             }
             item {

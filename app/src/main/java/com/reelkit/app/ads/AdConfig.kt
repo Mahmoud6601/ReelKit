@@ -1,9 +1,10 @@
 package com.reelkit.app.ads
 
+import com.reelkit.app.BuildConfig
+
 object AdConfig {
-    // TODO: Replace all Google test unit IDs before a production release.
-    const val BANNER = "ca-app-pub-3940256099942544/6300978111"
-    const val INTERSTITIAL = "ca-app-pub-3940256099942544/1033173712"
-    const val REWARDED = "ca-app-pub-3940256099942544/5224354917"
+    val BANNER: String = BuildConfig.ADMOB_BANNER_ID
+    val INTERSTITIAL: String = BuildConfig.ADMOB_INTERSTITIAL_ID
+    val REWARDED: String = BuildConfig.ADMOB_REWARDED_ID
     const val INTERSTITIAL_COOLDOWN_MS = 180_000L
 }

@@ -43,6 +43,14 @@ Set `JAVA_HOME` to your JDK 21 installation and `ANDROID_HOME` / `ANDROID_SDK_RO
 # Build Minified Release APK
 ./gradlew assembleRelease
 
+# Build Signed Android App Bundle (.aab for Google Play)
+./gradlew bundleRelease
+
 # Run instrumented E2E and Compose navigation tests (requires a connected device or emulator)
 ./gradlew connectedDebugAndroidTest
 ```
+
+## Release Signing & AdMob Configuration
+
+- Copy `keystore.properties.example` to `keystore.properties` (gitignored) and point `storeFile` to your `.jks` upload keystore to sign `assembleRelease` and `bundleRelease`.
+- Copy `admob.properties.example` to `admob.properties` (gitignored) with your production AdMob App ID and ad unit IDs. Debug builds always use Google's official test ad IDs, and AdMob initialization is gated behind Google UMP consent.

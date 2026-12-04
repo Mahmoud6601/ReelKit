@@ -18,6 +18,7 @@ serializationJson = "1.8.1"
 coroutines = "1.10.2"
 coil = "2.7.0"
 ads = "24.3.0"
+ump = "3.2.0"
 jump3r = "1.0.5"
 junit = "4.13.2"
 androidxJunit = "1.2.1"
@@ -67,6 +68,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 coil-compose = { module = "io.coil-kt:coil-compose", version.ref = "coil" }
 coil-video = { module = "io.coil-kt:coil-video", version.ref = "coil" }
 play-services-ads = { module = "com.google.android.gms:play-services-ads", version.ref = "ads" }
+user-messaging-platform = { module = "com.google.android.ump:user-messaging-platform", version.ref = "ump" }
 jump3r = { module = "de.sciss:jump3r", version.ref = "jump3r" }
 junit = { module = "junit:junit", version.ref = "junit" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxJunit" }

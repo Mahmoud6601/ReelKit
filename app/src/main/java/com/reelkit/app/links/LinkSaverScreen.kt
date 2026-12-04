@@ -238,13 +238,17 @@ fun LinkSaverScreen(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
-                            runCatching {
-                                MediaStoreSaver.shareFile(
-                                    context,
-                                    MediaStoreSaver.shareUriForFile(context, file),
-                                    if (file.extension == "m4a") "audio/*" else "video/*",
-                                )
-                            }.onFailure { error = it.message }
+                            scope.launch {
+                                runCatching {
+                                    AdManager.showInterstitialBeforeAction(context) {
+                                        MediaStoreSaver.shareFile(
+                                            context,
+                                            MediaStoreSaver.shareUriForFile(context, file),
+                                            if (file.extension == "m4a") "audio/*" else "video/*",
+                                        )
+                                    }
+                                }.onFailure { error = it.message }
+                            }
                         }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.share)) }
                         OutlinedButton(onClick = {
                             scope.launch {

@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -5,6 +7,24 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
 }
+
+fun loadRootProperties(name: String): Properties = Properties().apply {
+    val file = rootProject.file(name)
+    if (file.isFile) file.inputStream().use(::load)
+}
+
+val keystoreProps = loadRootProperties("keystore.properties")
+val admobProps = loadRootProperties("admob.properties")
+val releaseStoreFile = keystoreProps.getProperty("storeFile")?.let { rootProject.file(it) }
+val hasReleaseKeystore = releaseStoreFile?.isFile == true &&
+    !keystoreProps.getProperty("storePassword").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyAlias").isNullOrBlank() &&
+    !keystoreProps.getProperty("keyPassword").isNullOrBlank()
+
+val testAdMobAppId = "ca-app-pub-3940256099942544~3347511713"
+val testAdMobBannerId = "ca-app-pub-3940256099942544/6300978111"
+val testAdMobInterstitialId = "ca-app-pub-3940256099942544/1033173712"
+val testAdMobRewardedId = "ca-app-pub-3940256099942544/5224354917"
 
 android {
     namespace = "com.reelkit.app"
@@ -19,11 +39,35 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            manifestPlaceholders["admobAppId"] = testAdMobAppId
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"$testAdMobBannerId\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$testAdMobInterstitialId\"")
+            buildConfigField("String", "ADMOB_REWARDED_ID", "\"$testAdMobRewardedId\"")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKeystore) signingConfigs.getByName("release") else null
+            manifestPlaceholders["admobAppId"] = admobProps.getProperty("ADMOB_APP_ID")?.takeIf { it.isNotBlank() } ?: testAdMobAppId
+            val bannerId = admobProps.getProperty("ADMOB_BANNER_ID")?.takeIf { it.isNotBlank() } ?: testAdMobBannerId
+            val interstitialId = admobProps.getProperty("ADMOB_INTERSTITIAL_ID")?.takeIf { it.isNotBlank() } ?: testAdMobInterstitialId
+            val rewardedId = admobProps.getProperty("ADMOB_REWARDED_ID")?.takeIf { it.isNotBlank() } ?: testAdMobRewardedId
+            buildConfigField("String", "ADMOB_BANNER_ID", "\"$bannerId\"")
+            buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$interstitialId\"")
+            buildConfigField("String", "ADMOB_REWARDED_ID", "\"$rewardedId\"")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -73,6 +117,7 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.video)
     implementation(libs.play.services.ads)
+    implementation(libs.user.messaging.platform)
     implementation(libs.jump3r)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
