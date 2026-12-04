@@ -26,5 +26,17 @@ object PinSecurity {
     fun verifyPin(pin: String, salt: ByteArray, expectedHash: ByteArray): Boolean =
         MessageDigest.isEqual(hashPin(pin, salt), expectedHash)
 
+    fun normalizeAnswer(answer: String): String =
+        answer.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    fun hashAnswer(answer: String, salt: ByteArray): ByteArray =
+        hashPin(normalizeAnswer(answer), salt)
+
+    fun verifyAnswer(answer: String, salt: ByteArray, expectedHash: ByteArray): Boolean {
+        val normalized = normalizeAnswer(answer)
+        if (normalized.isEmpty()) return false
+        return MessageDigest.isEqual(hashPin(normalized, salt), expectedHash)
+    }
+
     fun isLocked(nowMs: Long, lockoutUntilMs: Long): Boolean = nowMs < lockoutUntilMs
 }

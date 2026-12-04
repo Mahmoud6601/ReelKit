@@ -1,6 +1,9 @@
 package com.reelkit.app.ui.screens
 
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,9 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -33,8 +39,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +60,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -107,56 +114,130 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineMedium)
-                    Text(stringResource(R.string.studio_subtitle), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ReelKitPalette.brandGradient),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
-                IconButton(onClick = { navigate(ReelKitRoute.Settings) }) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        stringResource(R.string.studio_subtitle),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(
+                    onClick = { navigate(ReelKitRoute.Settings) },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                ) {
                     Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings))
                 }
             }
         }
         item {
-            ElevatedCard(
+            Card(
                 onClick = {
                     val clip = context.getSystemService(android.content.ClipboardManager::class.java)
                         ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
                     val url = clip?.let { PlatformPolicyGuard.extractFirstUrl(it) }
                     onOpenLink(url)
                 },
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.5.dp, ReelKitPalette.brandGradient),
+                elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(18.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .background(ReelKitPalette.subtleGradient)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(stringResource(R.string.quick_paste), Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(stringResource(R.string.paste), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(
+                        stringResource(R.string.quick_paste),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            stringResource(R.string.paste),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
                 }
             }
         }
-        item { SectionHeader(stringResource(R.string.quick_actions), trailing = { TextButtonLabel(stringResource(R.string.see_all)) { navigate(ReelKitRoute.Tools) } }) }
+        item {
+            SectionHeader(
+                title = stringResource(R.string.quick_actions),
+                accent = ReelKitPalette.coral,
+                trailing = { TextButtonLabel(stringResource(R.string.see_all)) { navigate(ReelKitRoute.Tools) } },
+            )
+        }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuickAction(R.string.split_status, Icons.Rounded.ContentCut, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSplitter) }
-                    QuickAction(R.string.compress_video, Icons.Rounded.Compress, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.VideoCompressor) }
+                    QuickAction(R.string.split_status, R.string.qa_split_sub, Icons.Rounded.ContentCut, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSplitter) }
+                    QuickAction(R.string.compress_video, R.string.qa_compress_sub, Icons.Rounded.Compress, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.VideoCompressor) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuickAction(R.string.save_link, Icons.Rounded.Link, ReelKitPalette.cyan, Modifier.weight(1f)) { navigate(ReelKitRoute.LinkSaver) }
-                    QuickAction(R.string.make_sticker, Icons.Rounded.AutoAwesome, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StickerMaker) }
+                    QuickAction(R.string.audio_extractor, R.string.qa_audio_sub, Icons.Rounded.MusicNote, ReelKitPalette.cyan, Modifier.weight(1f)) { navigate(ReelKitRoute.AudioExtractor) }
+                    QuickAction(R.string.make_sticker, R.string.qa_sticker_sub, Icons.Rounded.AutoAwesome, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StickerMaker) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuickAction(R.string.status_saver, Icons.Rounded.SaveAlt, ReelKitPalette.success, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSaver) }
-                    QuickAction(R.string.vault, Icons.Rounded.Shield, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.Vault) }
+                    QuickAction(R.string.status_saver, R.string.qa_status_sub, Icons.Rounded.SaveAlt, ReelKitPalette.success, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSaver) }
+                    QuickAction(R.string.vault, R.string.qa_vault_sub, Icons.Rounded.Shield, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.Vault) }
                 }
             }
         }
-        item { SectionHeader(stringResource(R.string.recent_outputs), trailing = { TextButtonLabel(stringResource(R.string.open_library)) { navigate(ReelKitRoute.Library) } }) }
+        item {
+            SectionHeader(
+                title = stringResource(R.string.recent_outputs),
+                accent = ReelKitPalette.violet,
+                trailing = { TextButtonLabel(stringResource(R.string.open_library)) { navigate(ReelKitRoute.Library) } },
+            )
+        }
         if (recent.isEmpty()) item { EmptyStateCard(stringResource(R.string.empty_outputs)) }
         else items(recent.take(4), key = { it.id }) { MediaRow(it, imageLoader) { navigate(ReelKitRoute.Library) } }
         item {
@@ -193,16 +274,55 @@ private fun MediaRow(item: MediaItemEntity, imageLoader: ImageLoader, onClick: (
 }
 
 @Composable
-private fun QuickAction(label: Int, icon: ImageVector, accent: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    ElevatedCard(
+private fun QuickAction(
+    label: Int,
+    subtitle: Int,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Card(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
     ) {
-        Column(Modifier.fillMaxWidth().height(96.dp).padding(14.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Icon(icon, contentDescription = null, tint = accent)
-            Text(stringResource(label), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 108.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(21.dp))
+            }
+            Column {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    stringResource(label),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    stringResource(subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -210,33 +330,49 @@ private fun QuickAction(label: Int, icon: ImageVector, accent: Color, modifier: 
 @Composable
 fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
     val categories = listOf(
-        R.string.video_reels to listOf(
-            ToolSpec(R.string.video_compressor, R.string.compressor_sub, Icons.Rounded.Compress, ReelKitRoute.VideoCompressor, ReelKitPalette.violet),
-            ToolSpec(R.string.audio_extractor, R.string.audio_extractor_sub, Icons.Rounded.MusicNote, ReelKitRoute.AudioExtractor, ReelKitPalette.cyan),
-            ToolSpec(R.string.vertical_blur, R.string.vertical_blur_sub, Icons.Rounded.BlurOn, ReelKitRoute.VerticalBlur, ReelKitPalette.coral),
-            ToolSpec(R.string.quick_edit, R.string.quick_edit_sub, Icons.Rounded.Edit, ReelKitRoute.QuickEdit, ReelKitPalette.coral),
-            ToolSpec(R.string.frame_grabber, R.string.frame_grabber_sub, Icons.Rounded.PhotoCamera, ReelKitRoute.FrameGrabber, ReelKitPalette.warning),
+        Triple(
+            R.string.video_reels,
+            ReelKitPalette.coral,
+            listOf(
+                ToolSpec(R.string.video_compressor, R.string.compressor_sub, Icons.Rounded.Compress, ReelKitRoute.VideoCompressor, ReelKitPalette.violet),
+                ToolSpec(R.string.audio_extractor, R.string.audio_extractor_sub, Icons.Rounded.MusicNote, ReelKitRoute.AudioExtractor, ReelKitPalette.cyan),
+                ToolSpec(R.string.vertical_blur, R.string.vertical_blur_sub, Icons.Rounded.BlurOn, ReelKitRoute.VerticalBlur, ReelKitPalette.coral),
+                ToolSpec(R.string.quick_edit, R.string.quick_edit_sub, Icons.Rounded.Edit, ReelKitRoute.QuickEdit, ReelKitPalette.coral),
+                ToolSpec(R.string.frame_grabber, R.string.frame_grabber_sub, Icons.Rounded.PhotoCamera, ReelKitRoute.FrameGrabber, ReelKitPalette.warning),
+            ),
         ),
-        R.string.whatsapp_tools to listOf(
-            ToolSpec(R.string.status_splitter, R.string.status_splitter_sub, Icons.Rounded.ContentCut, ReelKitRoute.StatusSplitter, ReelKitPalette.success),
-            ToolSpec(R.string.status_saver, R.string.status_saver_sub, Icons.Rounded.SaveAlt, ReelKitRoute.StatusSaver, ReelKitPalette.success),
-            ToolSpec(R.string.sticker_maker, R.string.sticker_maker_sub, Icons.Rounded.AutoAwesome, ReelKitRoute.StickerMaker, ReelKitPalette.violet),
+        Triple(
+            R.string.whatsapp_tools,
+            ReelKitPalette.success,
+            listOf(
+                ToolSpec(R.string.status_splitter, R.string.status_splitter_sub, Icons.Rounded.ContentCut, ReelKitRoute.StatusSplitter, ReelKitPalette.success),
+                ToolSpec(R.string.status_saver, R.string.status_saver_sub, Icons.Rounded.SaveAlt, ReelKitRoute.StatusSaver, ReelKitPalette.success),
+                ToolSpec(R.string.sticker_maker, R.string.sticker_maker_sub, Icons.Rounded.AutoAwesome, ReelKitRoute.StickerMaker, ReelKitPalette.violet),
+            ),
         ),
-        R.string.link_audio to listOf(
-            ToolSpec(R.string.link_saver, R.string.link_saver_sub, Icons.Rounded.Link, ReelKitRoute.LinkSaver, ReelKitPalette.cyan),
-            ToolSpec(R.string.voice_tools, R.string.voice_tools_sub, Icons.Rounded.GraphicEq, ReelKitRoute.VoiceTools, ReelKitPalette.cyan),
+        Triple(
+            R.string.link_audio,
+            ReelKitPalette.cyan,
+            listOf(
+                ToolSpec(R.string.link_saver, R.string.link_saver_sub, Icons.Rounded.Link, ReelKitRoute.LinkSaver, ReelKitPalette.cyan),
+                ToolSpec(R.string.voice_tools, R.string.voice_tools_sub, Icons.Rounded.GraphicEq, ReelKitRoute.VoiceTools, ReelKitPalette.cyan),
+            ),
         ),
     )
-    LazyColumn(Modifier.fillMaxSize().testTag("tools_list"), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item { Text(stringResource(R.string.tools), style = MaterialTheme.typography.headlineMedium) }
-        categories.forEach { (heading, tools) ->
-            item { Text(stringResource(heading), style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary) }
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("tools_list"),
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item { Text(stringResource(R.string.tools), style = MaterialTheme.typography.headlineSmall) }
+        categories.forEach { (heading, accent, tools) ->
+            item { SectionHeader(title = stringResource(heading), accent = accent) }
             items(tools) { tool ->
                 ToolHeroCard(
-                    stringResource(tool.title),
-                    stringResource(tool.subtitle),
-                    tool.accent,
-                    { Icon(tool.icon, contentDescription = null, tint = tool.accent) },
+                    title = stringResource(tool.title),
+                    subtitle = stringResource(tool.subtitle),
+                    icon = tool.icon,
+                    accent = tool.accent,
                     modifier = Modifier.testTag("tool_card_${tool.route.path}"),
                     onClick = { onTool(tool.route) },
                 )

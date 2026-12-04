@@ -3,6 +3,7 @@ package com.reelkit.app.tools
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
@@ -14,8 +15,10 @@ import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
+import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
@@ -53,25 +56,28 @@ object StatusSplitPlanner {
 }
 
 object StatusSplitterEngine {
-    /** Keyframe-aligned stream copy. Call off the main thread; callers should retry with Media3 clipping on failure. */
+    /** Interleaved keyframe-aligned stream copy with post-mux decode verification. Call off main thread. */
     fun fastSplit(context: Context, uri: Uri, segment: SegmentRange, output: File): File {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var started = false
         try {
             extractor.setDataSource(context, uri, null)
-            val trackMap = IntArray(extractor.trackCount) { -1 }
             var videoTrack = -1
+            var audioTrack = -1
             for (i in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(i)
-                val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-                trackMap[i] = i
-                if (mime.startsWith("video/")) videoTrack = i
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/") && videoTrack < 0) videoTrack = i
+                else if (mime.startsWith("audio/") && audioTrack < 0) audioTrack = i
             }
             check(videoTrack >= 0) { "No video track" }
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val outputMap = IntArray(extractor.trackCount) { -1 }
-            for (i in 0 until extractor.trackCount) if (trackMap[i] >= 0) outputMap[i] = muxer.addTrack(extractor.getTrackFormat(i))
+            outputMap[videoTrack] = muxer.addTrack(extractor.getTrackFormat(videoTrack))
+            if (audioTrack >= 0) {
+                outputMap[audioTrack] = muxer.addTrack(extractor.getTrackFormat(audioTrack))
+            }
+
             val retriever = MediaMetadataRetriever()
             val rotation = try {
                 retriever.setDataSource(context, uri)
@@ -80,52 +86,95 @@ object StatusSplitterEngine {
                 retriever.release()
             }
             if (rotation in listOf(0, 90, 180, 270)) muxer.setOrientationHint(rotation)
-            val requestedStart = segment.startMs * 1000L
+
+            val requestedStart = segment.startMs.coerceAtLeast(0L) * 1000L
             val endUs = segment.endMs * 1000L
             extractor.selectTrack(videoTrack)
-            extractor.seekTo(requestedStart, MediaExtractor.SEEK_TO_NEXT_SYNC)
-            var baseUs = extractor.sampleTime.coerceAtLeast(requestedStart)
-            if (baseUs < 0) baseUs = requestedStart
-            extractor.unselectTrack(videoTrack)
+            if (audioTrack >= 0) extractor.selectTrack(audioTrack)
+            extractor.seekTo(
+                requestedStart,
+                if (requestedStart == 0L) MediaExtractor.SEEK_TO_PREVIOUS_SYNC else MediaExtractor.SEEK_TO_CLOSEST_SYNC,
+            )
+
+            // Advance until the first actual video sync keyframe so every segment begins on an IDR frame.
+            while (extractor.sampleTrackIndex >= 0) {
+                val track = extractor.sampleTrackIndex
+                val flags = extractor.sampleFlags
+                if (track == videoTrack && (flags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) break
+                if (!extractor.advance()) break
+            }
+            check(extractor.sampleTrackIndex == videoTrack && (extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                "No video sync frame found"
+            }
+            val baseUs = extractor.sampleTime
+            check(baseUs in 0L until endUs) { "Sync frame out of segment range" }
+
             muxer.start()
             started = true
-            val maxBuffer = (0 until extractor.trackCount)
-                .mapNotNull { i -> runCatching { extractor.getTrackFormat(i).getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrNull() }
-                .maxOrNull()?.coerceAtMost(32 * 1024 * 1024) ?: (2 * 1024 * 1024)
+            val maxBuffer = listOfNotNull(
+                runCatching { extractor.getTrackFormat(videoTrack).getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrNull(),
+                if (audioTrack >= 0) runCatching { extractor.getTrackFormat(audioTrack).getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) }.getOrNull() else null,
+            ).maxOrNull()?.coerceAtMost(32 * 1024 * 1024) ?: (2 * 1024 * 1024)
             val buffer = java.nio.ByteBuffer.allocateDirect(maxBuffer.coerceAtLeast(256 * 1024))
             val info = MediaCodec.BufferInfo()
             var videoSamples = 0
-            for (i in trackMap.indices) {
-                if (outputMap[i] < 0) continue
-                extractor.selectTrack(i)
-                extractor.seekTo(baseUs, if (i == videoTrack) MediaExtractor.SEEK_TO_CLOSEST_SYNC else MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
-                while (extractor.sampleTime >= 0) {
-                    val sampleTime = extractor.sampleTime
-                    if (sampleTime >= endUs) break
-                    if (sampleTime >= baseUs) {
-                        buffer.clear()
-                        val size = extractor.readSampleData(buffer, 0)
-                        if (size > 0) {
-                            val sampleFlags = extractor.sampleFlags
-                            val codecFlags = (if (sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0) or
-                                (if (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) MediaCodec.BUFFER_FLAG_PARTIAL_FRAME else 0)
-                            info.set(0, size, sampleTime - baseUs, codecFlags)
-                            muxer.writeSampleData(outputMap[i], buffer, info)
-                            if (i == videoTrack) videoSamples++
+            var lastAudioPtsUs = -1L
+
+            while (extractor.sampleTrackIndex >= 0) {
+                val track = extractor.sampleTrackIndex
+                val sampleTime = extractor.sampleTime
+                if (sampleTime < 0L) break
+                if (track == videoTrack && sampleTime >= endUs) break
+                val muxTrack = outputMap.getOrElse(track) { -1 }
+                if (muxTrack >= 0 && sampleTime < endUs) {
+                    buffer.clear()
+                    val size = extractor.readSampleData(buffer, 0)
+                    if (size > 0) {
+                        val sampleFlags = extractor.sampleFlags
+                        val isSync = (sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0
+                        if (track == videoTrack && videoSamples == 0) {
+                            check(isSync) { "First video sample is not sync" }
                         }
+                        var relPtsUs = (sampleTime - baseUs).coerceAtLeast(0L)
+                        if (track != videoTrack) {
+                            if (relPtsUs <= lastAudioPtsUs) relPtsUs = lastAudioPtsUs + 1L
+                            lastAudioPtsUs = relPtsUs
+                        }
+                        val codecFlags = (if (isSync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0) or
+                            (if (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) MediaCodec.BUFFER_FLAG_PARTIAL_FRAME else 0)
+                        info.set(0, size, relPtsUs, codecFlags)
+                        muxer.writeSampleData(muxTrack, buffer, info)
+                        if (track == videoTrack) videoSamples++
                     }
-                    if (!extractor.advance()) break
                 }
-                extractor.unselectTrack(i)
+                if (!extractor.advance()) break
             }
-            check(videoSamples > 0) { "No video frames in segment" }
+            check(videoSamples >= 3) { "Insufficient video frames in segment" }
+            muxer.stop()
+            started = false
+            muxer.release()
+            muxer = null
+
+            val verifier = MediaMetadataRetriever()
+            try {
+                verifier.setDataSource(output.absolutePath)
+                val outDurMs = verifier.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                val firstFrame = verifier.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val midFrame = verifier.getFrameAtTime((outDurMs / 2L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                val valid = outDurMs >= 150L && firstFrame != null && midFrame != null
+                firstFrame?.recycle()
+                midFrame?.recycle()
+                check(valid) { "Segment verification failed" }
+            } finally {
+                verifier.release()
+            }
             return output
         } catch (e: Exception) {
             output.delete()
             throw e
         } finally {
             if (started) runCatching { muxer?.stop() }
-            muxer?.release()
+            runCatching { muxer?.release() }
             extractor.release()
         }
     }
@@ -133,7 +182,14 @@ object StatusSplitterEngine {
 
 enum class CompressionPreset { WHATSAPP_OPTIMAL, SPACE_SAVER, CUSTOM }
 
-data class CompressionPlan(val targetBytes: Long, val videoBitrate: Int, val audioBitrate: Int, val targetHeight: Int, val savedPercent: Int)
+data class CompressionPlan(
+    val targetBytes: Long,
+    val videoBitrate: Int,
+    val audioBitrate: Int,
+    val targetHeight: Int,
+    val savedPercent: Int,
+    val targetFps: Int = 30,
+)
 
 object CompressionCalculator {
     fun calculate(durationMs: Long, originalSizeBytes: Long, width: Int, height: Int, preset: CompressionPreset, customTargetMb: Float): CompressionPlan {
@@ -143,22 +199,36 @@ object CompressionCalculator {
             CompressionPreset.SPACE_SAVER -> (original * .30).toLong().coerceAtLeast(1)
             CompressionPreset.CUSTOM -> (customTargetMb.coerceIn(2f, 100f) * 1024 * 1024).toLong().coerceAtMost(original)
         }
-        val audio = 128_000
         val seconds = durationMs.coerceAtLeast(1) / 1000.0
-        val bitrate = ((target * 8.0 / seconds) - audio).toLong().coerceIn(200_000, 40_000_000).toInt()
+        val targetTotalBps = (target * 8.0 / seconds).toLong()
+        val audio = when {
+            targetTotalBps < 220_000L -> 48_000
+            targetTotalBps < 450_000L -> 64_000
+            targetTotalBps < 900_000L -> 96_000
+            else -> 128_000
+        }
+        val rawVideoBps = (targetTotalBps - audio).toLong()
+        val originalCapBps = if (target < original) {
+            ((original * 8.0 / seconds) * 0.85 - audio).toLong().coerceAtLeast(80_000L)
+        } else {
+            40_000_000L
+        }
+        val bitrate = minOf(rawVideoBps, originalCapBps).coerceIn(80_000L, 40_000_000L).toInt()
+        val targetFps = if (bitrate < 350_000) 24 else 30
         val sourceShortEdge = minOf(maxOf(width, 1), maxOf(height, 1))
         val safeWidth = maxOf(width, 1)
         val safeHeight = maxOf(height, 1)
-        val pixelFloor = bitrate / (safeWidth.toDouble() * safeHeight * 30.0)
+        val pixelFloor = bitrate / (safeWidth.toDouble() * safeHeight * targetFps.toDouble())
         val heightLimit = when {
-            pixelFloor < .018 -> 360
-            pixelFloor < .035 -> 480
-            pixelFloor < .065 -> 720
+            pixelFloor < .012 -> 240
+            pixelFloor < .020 -> 360
+            pixelFloor < .038 -> 480
+            pixelFloor < .070 -> 720
             else -> 1080
         }
-        val selectedHeight = listOf(1080, 720, 480, 360).firstOrNull { it <= sourceShortEdge && it <= heightLimit }
-            ?: minOf(sourceShortEdge, 360)
-        return CompressionPlan(target, bitrate, audio, selectedHeight, (((original - target).coerceAtLeast(0) * 100) / original).toInt())
+        val selectedHeight = listOf(1080, 720, 480, 360, 240).firstOrNull { it <= sourceShortEdge && it <= heightLimit }
+            ?: minOf(sourceShortEdge, 240)
+        return CompressionPlan(target, bitrate, audio, selectedHeight, (((original - target).coerceAtLeast(0) * 100) / original).toInt(), targetFps)
     }
 
     /** Scales so the short edge matches [targetShortEdge] while preserving orientation and keeping even codec dimensions. */
@@ -210,8 +280,11 @@ object Media3Export {
         effects: List<Effect> = emptyList(),
         videoBitrate: Int? = null,
         audioProcessors: List<AudioProcessor> = emptyList(),
+        audioBitrate: Int? = null,
+        preferCbr: Boolean = false,
     ): File = withContext(Dispatchers.Main.immediate) {
         suspendCancellableCoroutine { continuation ->
+            output.parentFile?.mkdirs()
             val clipping = if (startMs != null && endMs != null) {
                 MediaItem.ClippingConfiguration.Builder().setStartPositionMs(startMs).setEndPositionMs(endMs).build()
             } else MediaItem.ClippingConfiguration.UNSET
@@ -231,13 +304,23 @@ object Media3Export {
                     if (continuation.isActive) continuation.resumeWithException(exportException)
                 }
             })
-            if (videoBitrate != null) {
-                builder.setEncoderFactory(
-                    DefaultEncoderFactory.Builder(context)
-                        .setEnableFallback(true)
-                        .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(videoBitrate).build())
-                        .build(),
-                )
+            if (videoBitrate != null || audioBitrate != null) {
+                val encoderBuilder = DefaultEncoderFactory.Builder(context).setEnableFallback(true)
+                if (videoBitrate != null) {
+                    val vBuilder = VideoEncoderSettings.Builder()
+                        .setBitrate(videoBitrate)
+                        .setiFrameIntervalSeconds(2.5f)
+                    if (preferCbr) {
+                        vBuilder.setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
+                    }
+                    encoderBuilder.setRequestedVideoEncoderSettings(vBuilder.build())
+                }
+                if (audioBitrate != null) {
+                    encoderBuilder.setRequestedAudioEncoderSettings(
+                        AudioEncoderSettings.Builder().setBitrate(audioBitrate).build(),
+                    )
+                }
+                builder.setEncoderFactory(encoderBuilder.build())
             }
             val transformer = builder.build()
             continuation.invokeOnCancellation {
@@ -304,15 +387,58 @@ object VideoCompressorEngine {
         plan: CompressionPlan,
         sourceWidth: Int = 1920,
         sourceHeight: Int = 1080,
+        originalSizeBytes: Long = 0L,
     ): File {
-        val (outW, outH) = CompressionCalculator.outputDimensions(sourceWidth, sourceHeight, plan.targetHeight)
-        return Media3Export.export(
-            context,
-            uri,
-            output,
-            effects = listOf(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT)),
-            videoBitrate = plan.videoBitrate,
-        )
+        suspend fun runPass(
+            dest: File,
+            heightLimit: Int,
+            videoBps: Int,
+            audioBps: Int,
+            fps: Int,
+        ): File {
+            val (outW, outH) = CompressionCalculator.outputDimensions(sourceWidth, sourceHeight, heightLimit)
+            val effects = buildList {
+                add(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT))
+                if (fps in 12..29) add(FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))
+            }
+            return try {
+                Media3Export.export(
+                    context = context,
+                    uri = uri,
+                    output = dest,
+                    effects = effects,
+                    videoBitrate = videoBps,
+                    audioBitrate = audioBps,
+                    preferCbr = true,
+                )
+            } catch (_: Exception) {
+                dest.delete()
+                Media3Export.export(
+                    context = context,
+                    uri = uri,
+                    output = dest,
+                    effects = effects,
+                    videoBitrate = videoBps,
+                    audioBitrate = audioBps,
+                    preferCbr = false,
+                )
+            }
+        }
+
+        val pass1 = runPass(output, plan.targetHeight, plan.videoBitrate, plan.audioBitrate, plan.targetFps)
+        if (originalSizeBytes > 0L && plan.targetBytes < originalSizeBytes && pass1.length() >= (originalSizeBytes * 0.95).toLong()) {
+            val pass2File = File(output.parentFile, "p2_${output.name}")
+            val tightHeight = ((plan.targetHeight * 0.72f).toInt().coerceAtLeast(180) / 2) * 2
+            val tightVideo = (plan.videoBitrate * 0.55f).toInt().coerceAtLeast(64_000)
+            val pass2 = runCatching {
+                runPass(pass2File, tightHeight, tightVideo, 48_000, minOf(plan.targetFps, 20))
+            }.getOrNull()
+            if (pass2 != null && pass2.exists() && pass2.length() > 0L && pass2.length() < pass1.length()) {
+                pass2.copyTo(output, overwrite = true)
+            }
+            pass2File.delete()
+        }
+        return output
     }
 }
 

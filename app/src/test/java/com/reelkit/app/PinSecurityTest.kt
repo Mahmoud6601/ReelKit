@@ -33,4 +33,18 @@ class PinSecurityTest {
         assertFalse(PinSecurity.isLocked(deadline, deadline))
         assertFalse(PinSecurity.isLocked(deadline + 1, deadline))
     }
+
+    @Test fun securityAnswersNormalizeCaseWhitespaceAndVerify() {
+        val salt = PinSecurity.generateSalt()
+        val hash = PinSecurity.hashAnswer("  Cairo   City ", salt)
+        assertTrue(PinSecurity.verifyAnswer("cairo city", salt, hash))
+        assertTrue(PinSecurity.verifyAnswer("CAIRO  CITY", salt, hash))
+        assertFalse(PinSecurity.verifyAnswer("Alexandria", salt, hash))
+        assertFalse(PinSecurity.verifyAnswer("   ", salt, hash))
+
+        val arSalt = PinSecurity.generateSalt()
+        val arHash = PinSecurity.hashAnswer("  النصر الابتدائية  ", arSalt)
+        assertTrue(PinSecurity.verifyAnswer("النصر الابتدائية", arSalt, arHash))
+        assertFalse(PinSecurity.verifyAnswer("السلام", arSalt, arHash))
+    }
 }

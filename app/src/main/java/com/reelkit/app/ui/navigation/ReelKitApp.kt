@@ -118,16 +118,33 @@ fun ReelKitApp(
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
-                val currentBase = current?.substringBefore('?')
-                tabs.forEach { (route, label, icon) ->
-                    NavigationBarItem(
-                        modifier = Modifier.testTag("nav_${route.path}"),
-                        selected = currentBase == route.path || (route == ReelKitRoute.Tools && currentBase?.startsWith("tool/") == true),
-                        onClick = { navigateToTab(route) },
-                        icon = { Icon(icon, null) },
-                        label = { Text(stringResource(label)) },
+            androidx.compose.foundation.layout.Column {
+                androidx.compose.material3.HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                ) {
+                    val currentBase = current?.substringBefore('?')
+                    val itemColors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    tabs.forEach { (route, label, icon) ->
+                        NavigationBarItem(
+                            modifier = Modifier.testTag("nav_${route.path}"),
+                            selected = currentBase == route.path || (route == ReelKitRoute.Tools && currentBase?.startsWith("tool/") == true),
+                            onClick = { navigateToTab(route) },
+                            icon = { Icon(icon, null) },
+                            label = { Text(stringResource(label)) },
+                            colors = itemColors,
+                        )
+                    }
                 }
             }
         },

@@ -246,7 +246,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                 message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(8.dp))
             }
-            AdBannerSlot(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            AdBannerSlot()
         }
         SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
     }

@@ -23,7 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -64,6 +63,8 @@ import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.service.ProcessingJobState
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioCard
+import com.reelkit.app.ui.components.StudioChoiceChip
+import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.VideoPlayerCard
 import com.reelkit.app.ui.navigation.ReelKitRoute
 import kotlinx.coroutines.CancellationException
@@ -199,12 +200,12 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             StudioCard {
                                 Text(stringResource(R.string.segment_length), style = MaterialTheme.typography.titleMedium)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(fastSplit, { fastSplit = true }, label = { Text(stringResource(R.string.fast_split)) })
-                                    FilterChip(!fastSplit, { fastSplit = false }, label = { Text(stringResource(R.string.precise_split)) })
+                                    StudioChoiceChip(fastSplit, { fastSplit = true }, stringResource(R.string.fast_split))
+                                    StudioChoiceChip(!fastSplit, { fastSplit = false }, stringResource(R.string.precise_split))
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(selected = chunkMs == 30_000L, onClick = { chunkMs = 30_000L }, label = { Text(stringResource(R.string.seconds_30)) })
-                                    FilterChip(selected = chunkMs == 60_000L, onClick = { chunkMs = 60_000L }, label = { Text(stringResource(R.string.seconds_60)) })
+                                    StudioChoiceChip(selected = chunkMs == 30_000L, onClick = { chunkMs = 30_000L }, label = stringResource(R.string.seconds_30))
+                                    StudioChoiceChip(selected = chunkMs == 60_000L, onClick = { chunkMs = 60_000L }, label = stringResource(R.string.seconds_60))
                                 }
                                 Slider(value = chunkMs.toFloat(), onValueChange = { chunkMs = it.toLong() }, valueRange = 5_000f..120_000f)
                                 Text(stringResource(R.string.segment_count, StatusSplitPlanner.planSegments(info!!.durationMs, chunkMs).size))
@@ -213,11 +214,11 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                         ReelKitRoute.VideoCompressor -> {
                             StudioCard {
                                 Text(stringResource(R.string.compression_target), style = MaterialTheme.typography.titleMedium)
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(preset == CompressionPreset.WHATSAPP_OPTIMAL, { preset = CompressionPreset.WHATSAPP_OPTIMAL }, label = { Text(stringResource(R.string.whatsapp_optimal)) })
-                                    FilterChip(preset == CompressionPreset.SPACE_SAVER, { preset = CompressionPreset.SPACE_SAVER }, label = { Text(stringResource(R.string.space_saver)) })
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StudioChoiceChip(preset == CompressionPreset.WHATSAPP_OPTIMAL, { preset = CompressionPreset.WHATSAPP_OPTIMAL }, stringResource(R.string.whatsapp_optimal))
+                                    StudioChoiceChip(preset == CompressionPreset.SPACE_SAVER, { preset = CompressionPreset.SPACE_SAVER }, stringResource(R.string.space_saver))
                                 }
-                                FilterChip(preset == CompressionPreset.CUSTOM, { preset = CompressionPreset.CUSTOM }, label = { Text(stringResource(R.string.custom_target)) })
+                                StudioChoiceChip(preset == CompressionPreset.CUSTOM, { preset = CompressionPreset.CUSTOM }, stringResource(R.string.custom_target))
                                 if (preset == CompressionPreset.CUSTOM) Slider(value = customMb, onValueChange = { customMb = it }, valueRange = 2f..100f)
                                 val plan = CompressionCalculator.calculate(info!!.durationMs, info!!.sizeBytes, info!!.width, info!!.height, preset, customMb)
                                 Text(stringResource(R.string.compression_plan, plan.targetBytes / (1024f * 1024f), plan.videoBitrate / 1000, plan.targetHeight))
@@ -248,17 +249,17 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(!audioOnly, { audioOnly = false }, label = { Text(stringResource(R.string.m4a_aac)) })
-                                FilterChip(audioOnly, { audioOnly = true }, label = { Text(stringResource(R.string.mp3)) })
+                                StudioChoiceChip(!audioOnly, { audioOnly = false }, stringResource(R.string.m4a_aac))
+                                StudioChoiceChip(audioOnly, { audioOnly = true }, stringResource(R.string.mp3))
                             }
                         }
                         ReelKitRoute.QuickEdit -> {
                             StudioCard {
                                 Text(stringResource(R.string.edit_mode), style = MaterialTheme.typography.titleMedium)
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    FilterChip(quickMode == 0, { quickMode = 0 }, label = { Text(stringResource(R.string.mute_audio)) })
-                                    FilterChip(quickMode == 1, { quickMode = 1 }, label = { Text(stringResource(R.string.replace_audio)) })
-                                    FilterChip(quickMode == 2, { quickMode = 2 }, label = { Text(stringResource(R.string.speed_control)) })
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    StudioChoiceChip(quickMode == 0, { quickMode = 0 }, stringResource(R.string.mute_audio))
+                                    StudioChoiceChip(quickMode == 1, { quickMode = 1 }, stringResource(R.string.replace_audio))
+                                    StudioChoiceChip(quickMode == 2, { quickMode = 2 }, stringResource(R.string.speed_control))
                                 }
                                 when (quickMode) {
                                     0 -> Text(stringResource(R.string.mute_note))
@@ -267,9 +268,9 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                     }
                                     else -> {
                                         Text(stringResource(R.string.speed_value, speed))
-                                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f).forEach { rate ->
-                                                FilterChip(speed == rate, { speed = rate }, label = { Text(stringResource(R.string.speed_option, rate)) })
+                                                StudioChoiceChip(speed == rate, { speed = rate }, stringResource(R.string.speed_option, rate))
                                             }
                                         }
                                     }
@@ -279,19 +280,19 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                         ReelKitRoute.VerticalBlur -> StudioCard {
                             Text(stringResource(R.string.vertical_output), style = MaterialTheme.typography.titleMedium)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(verticalWidth == 720, { verticalWidth = 720 }, label = { Text(stringResource(R.string.hd)) })
-                                FilterChip(verticalWidth == 1080, { verticalWidth = 1080 }, label = { Text(stringResource(R.string.full_hd)) })
+                                StudioChoiceChip(verticalWidth == 720, { verticalWidth = 720 }, stringResource(R.string.hd))
+                                StudioChoiceChip(verticalWidth == 1080, { verticalWidth = 1080 }, stringResource(R.string.full_hd))
                             }
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(verticalStyle == VerticalBackgroundStyle.BLURRED_VIDEO, { verticalStyle = VerticalBackgroundStyle.BLURRED_VIDEO }, label = { Text(stringResource(R.string.vertical_style_blurred)) })
-                                FilterChip(verticalStyle == VerticalBackgroundStyle.DARK_SOLID, { verticalStyle = VerticalBackgroundStyle.DARK_SOLID }, label = { Text(stringResource(R.string.vertical_style_dark)) })
-                                FilterChip(verticalStyle == VerticalBackgroundStyle.CORAL_VIOLET_GRADIENT, { verticalStyle = VerticalBackgroundStyle.CORAL_VIOLET_GRADIENT }, label = { Text(stringResource(R.string.vertical_style_gradient)) })
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                StudioChoiceChip(verticalStyle == VerticalBackgroundStyle.BLURRED_VIDEO, { verticalStyle = VerticalBackgroundStyle.BLURRED_VIDEO }, stringResource(R.string.vertical_style_blurred))
+                                StudioChoiceChip(verticalStyle == VerticalBackgroundStyle.DARK_SOLID, { verticalStyle = VerticalBackgroundStyle.DARK_SOLID }, stringResource(R.string.vertical_style_dark))
+                                StudioChoiceChip(verticalStyle == VerticalBackgroundStyle.CORAL_VIOLET_GRADIENT, { verticalStyle = VerticalBackgroundStyle.CORAL_VIOLET_GRADIENT }, stringResource(R.string.vertical_style_gradient))
                             }
                         }
                         else -> {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(!png, { png = false }, label = { Text(stringResource(R.string.jpg)) })
-                                FilterChip(png, { png = true }, label = { Text(stringResource(R.string.png)) })
+                                StudioChoiceChip(!png, { png = false }, stringResource(R.string.jpg))
+                                StudioChoiceChip(png, { png = true }, stringResource(R.string.png))
                             }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(-500L, -100L, -33L, 33L, 100L, 500L).forEach { delta ->
@@ -304,7 +305,8 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                         }
                     }
                     val running = state is ProcessingJobState.Running
-                    Button(
+                    StudioPrimaryButton(
+                        text = stringResource(if (running) R.string.processing else R.string.create_output),
                         onClick = {
                             val source = uri!!
                             val metadata = info!!
@@ -356,7 +358,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                     }
                                     ReelKitRoute.VideoCompressor -> {
                                         val plan = CompressionCalculator.calculate(metadata.durationMs, metadata.sizeBytes, metadata.width, metadata.height, preset, customMb)
-                                        VideoCompressorEngine.compress(context, source, out, plan, metadata.width, metadata.height)
+                                        VideoCompressorEngine.compress(context, source, out, plan, metadata.width, metadata.height, metadata.sizeBytes)
                                     }
                                     ReelKitRoute.VerticalBlur -> Media3Export.export(context, source, out, effects = VerticalBlurEngine.verticalEffect(verticalWidth, verticalStyle))
                                     else -> Media3Export.export(context, source, out)
@@ -368,8 +370,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                         enabled = !running &&
                             (route != ReelKitRoute.AudioExtractor || (info!!.hasAudio && trimEnd > trimStart)) &&
                             (route != ReelKitRoute.QuickEdit || quickMode != 1 || replacementAudio != null),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-                    ) { Text(stringResource(if (running) R.string.processing else R.string.create_output)) }
+                    )
 
                     val currentRunning = state as? ProcessingJobState.Running
                     if (currentRunning != null) {
@@ -390,7 +391,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             val activePart = existingParts[activeIndex]
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 existingParts.forEachIndexed { idx, _ ->
-                                    FilterChip(selected = activeIndex == idx, onClick = { selectedPartIndex = idx }, label = { Text(stringResource(R.string.part_chip, idx + 1)) })
+                                    StudioChoiceChip(selected = activeIndex == idx, onClick = { selectedPartIndex = idx }, label = stringResource(R.string.part_chip, idx + 1))
                                 }
                             }
                             StudioCard {
@@ -430,9 +431,16 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             val savedPercent = if (info!!.sizeBytes > 0) (((info!!.sizeBytes - output!!.length()).coerceAtLeast(0) * 100) / info!!.sizeBytes).toInt() else 0
                             StudioCard {
                                 Text(stringResource(R.string.before_after, originalMb, compressedMb, savedPercent), style = MaterialTheme.typography.titleMedium)
+                                if (output!!.length() >= info!!.sizeBytes) {
+                                    Text(
+                                        stringResource(R.string.already_compressed_note),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    FilterChip(showOriginal, { showOriginal = true }, label = { Text(stringResource(R.string.original)) })
-                                    FilterChip(!showOriginal, { showOriginal = false }, label = { Text(stringResource(R.string.compressed)) })
+                                    StudioChoiceChip(showOriginal, { showOriginal = true }, stringResource(R.string.original))
+                                    StudioChoiceChip(!showOriginal, { showOriginal = false }, stringResource(R.string.compressed))
                                 }
                             }
                         }
@@ -491,7 +499,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                 }
                 Spacer(Modifier.height(12.dp))
             }
-            AdBannerSlot(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            AdBannerSlot()
         }
         SnackbarHost(
             hostState = snackbarHostState,

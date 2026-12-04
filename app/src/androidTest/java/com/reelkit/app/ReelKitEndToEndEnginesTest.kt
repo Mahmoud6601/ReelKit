@@ -80,13 +80,22 @@ class ReelKitEndToEndEnginesTest {
             val info = playable(file)
             assertTrue(info.hasAudio)
             assertTrue("Segment duration ${info.durationMs}", info.durationMs in 2_000..3_500)
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(file.absolutePath)
+                val midFrame = retriever.getFrameAtTime((info.durationMs / 2L) * 1000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                assertNotNull("Missing mid-frame in part $i", midFrame)
+                midFrame?.recycle()
+            } finally {
+                retriever.release()
+            }
         }
     }
 
     @Test fun videoCompressorExportsValidLandscapeAndPortraitMp4() = engine {
         val source = inspect(fixtures.landscape)
         val plan = CompressionCalculator.calculate(source.durationMs, source.sizeBytes, source.width, source.height, CompressionPreset.SPACE_SAVER, 2f)
-        val file = VideoCompressorEngine.compress(context, uri(fixtures.landscape), output("compressed.mp4"), plan, source.width, source.height)
+        val file = VideoCompressorEngine.compress(context, uri(fixtures.landscape), output("compressed.mp4"), plan, source.width, source.height, source.sizeBytes)
         val outInfo = playable(file)
         assertTrue(outInfo.hasVideo)
         assertTrue(outInfo.width > outInfo.height)
@@ -94,10 +103,11 @@ class ReelKitEndToEndEnginesTest {
         val portrait = Media3Export.export(context, uri(fixtures.landscape), output("src_portrait.mp4"), effects = VerticalBlurEngine.verticalEffect(720))
         val portraitMeta = inspect(portrait)
         val pPlan = CompressionCalculator.calculate(portraitMeta.durationMs, portraitMeta.sizeBytes, portraitMeta.width, portraitMeta.height, CompressionPreset.SPACE_SAVER, 2f)
-        val compressedPortrait = VideoCompressorEngine.compress(context, uri(portrait), output("compressed_portrait.mp4"), pPlan, portraitMeta.width, portraitMeta.height)
+        val compressedPortrait = VideoCompressorEngine.compress(context, uri(portrait), output("compressed_portrait.mp4"), pPlan, portraitMeta.width, portraitMeta.height, portraitMeta.sizeBytes)
         val cpInfo = playable(compressedPortrait)
         assertTrue("Portrait compression flipped orientation: ${cpInfo.width}x${cpInfo.height}", cpInfo.height > cpInfo.width)
         assertTrue(cpInfo.width % 2 == 0 && cpInfo.height % 2 == 0)
+        assertTrue("Expected compressed portrait (${compressedPortrait.length()}) < source (${portraitMeta.sizeBytes})", compressedPortrait.length() < portraitMeta.sizeBytes)
     }
 
     @Test fun audioExtractorProducesAacAndRealJump3rMp3AndRejectsSilentInput() = engine {

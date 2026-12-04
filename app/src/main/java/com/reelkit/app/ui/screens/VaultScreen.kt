@@ -11,6 +11,10 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,19 +23,32 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,8 +62,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -66,7 +85,10 @@ import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.ui.components.EmptyStateCard
 import com.reelkit.app.ui.components.ReelKitTopBar
+import com.reelkit.app.ui.components.StudioCard
+import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.VideoPlayerCard
+import com.reelkit.app.ui.theme.ReelKitPalette
 import com.reelkit.app.vault.PinSecurity
 import com.reelkit.app.vault.VaultCrypto
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +98,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Base64
 
+private enum class VaultAuthStage {
+    PIN_ENTRY,
+    SETUP_RECOVERY,
+    RECOVER_ANSWERS,
+    RESET_PIN,
+}
+
 @Composable
 fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
     val context = LocalContext.current
@@ -84,11 +113,16 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
     val owner = LocalLifecycleOwner.current
     val window = (context as? Activity)?.window
     var unlocked by remember { mutableStateOf(false) }
+    var stage by remember { mutableStateOf(VaultAuthStage.PIN_ENTRY) }
     var pin by remember { mutableStateOf("") }
     var setupPin by remember { mutableStateOf<String?>(null) }
+    var q1 by remember { mutableStateOf("") }
+    var q2 by remember { mutableStateOf("") }
+    var q3 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var opened by remember { mutableStateOf<File?>(null) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var showSecuritySheet by remember { mutableStateOf(false) }
     val prefs by container.preferences.preferences.collectAsStateWithLifecycle(UserPreferences())
     val media by container.database.mediaDao().observeVault().collectAsStateWithLifecycle(emptyList())
     var queuedImport by remember(initialUri) { mutableStateOf(initialUri) }
@@ -116,10 +150,13 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
     }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_PAUSE) {
                 unlocked = false
                 opened = null
-                scope.launch(Dispatchers.IO) { File(context.cacheDir, "vault_play").deleteRecursively() }
+                pin = ""
+                setupPin = null
+                stage = VaultAuthStage.PIN_ENTRY
+                File(context.cacheDir, "vault_play").deleteRecursively()
             }
         }
         owner.lifecycle.addObserver(observer)
@@ -166,6 +203,47 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
         )
     }
 
+    if (showSecuritySheet && unlocked) {
+        AlertDialog(
+            onDismissRequest = { showSecuritySheet = false },
+            title = { Text(stringResource(R.string.vault_security_settings)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            showSecuritySheet = false
+                            unlocked = false
+                            opened = null
+                            pin = ""
+                            setupPin = null
+                            stage = VaultAuthStage.RESET_PIN
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.vault_change_pin))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            showSecuritySheet = false
+                            unlocked = false
+                            opened = null
+                            q1 = ""; q2 = ""; q3 = ""; error = null
+                            stage = VaultAuthStage.SETUP_RECOVERY
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                    ) {
+                        Text(stringResource(R.string.vault_update_recovery))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSecuritySheet = false }) { Text(stringResource(R.string.close)) }
+            },
+        )
+    }
+
     if (opened != null) {
         Dialog(
             onDismissRequest = {
@@ -180,117 +258,394 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                 } else {
                     VideoPlayerCard(Uri.fromFile(opened!!), Modifier.weight(1f))
                 }
-                Button(onClick = {
-                    opened = null
-                    scope.launch(Dispatchers.IO) { File(context.cacheDir, "vault_play").deleteRecursively() }
-                }) { Text(stringResource(R.string.close)) }
+                StudioPrimaryButton(
+                    text = stringResource(R.string.close),
+                    onClick = {
+                        opened = null
+                        scope.launch(Dispatchers.IO) { File(context.cacheDir, "vault_play").deleteRecursively() }
+                    },
+                )
             }
         }
     }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            ReelKitTopBar(stringResource(R.string.vault))
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ReelKitTopBar(
+                title = stringResource(R.string.vault),
+                trailing = if (unlocked) {
+                    {
+                        TextButton(onClick = { showSecuritySheet = true }) {
+                            Text(stringResource(R.string.vault_security_settings))
+                        }
+                    }
+                } else null,
+            )
             if (!unlocked) {
                 val firstSetup = prefs.vaultPinHash == null
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(if (firstSetup) R.string.vault_pin_setup else R.string.vault_pin_enter), style = MaterialTheme.typography.titleLarge)
-                    Text("● ".repeat(pin.length) + "○ ".repeat((6 - pin.length).coerceAtLeast(0)), style = MaterialTheme.typography.headlineMedium)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    val wait = (prefs.vaultLockoutUntilMs - now).coerceAtLeast(0)
-                    if (wait > 0) {
-                        Text(stringResource(R.string.vault_cooldown, (wait + 999) / 1000))
-                    } else {
-                        (1..3).forEach { row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                                ((row - 1) * 3 + 1..row * 3).forEach { digit ->
-                                    OutlinedButton(onClick = { if (pin.length < 6) pin += digit.toString() }, modifier = Modifier.size(72.dp).padding(4.dp)) {
-                                        Text(digit.toString())
+                when (stage) {
+                    VaultAuthStage.SETUP_RECOVERY -> {
+                        SecurityQuestionsForm(
+                            title = stringResource(R.string.vault_recovery_setup_title),
+                            subtitle = stringResource(R.string.vault_recovery_setup_desc),
+                            buttonLabel = stringResource(R.string.vault_save_recovery),
+                            q1 = q1,
+                            q2 = q2,
+                            q3 = q3,
+                            onQ1Change = { q1 = it; error = null },
+                            onQ2Change = { q2 = it; error = null },
+                            onQ3Change = { q3 = it; error = null },
+                            error = error,
+                            onSubmit = {
+                                if (PinSecurity.normalizeAnswer(q1).length < 2 ||
+                                    PinSecurity.normalizeAnswer(q2).length < 2 ||
+                                    PinSecurity.normalizeAnswer(q3).length < 2
+                                ) {
+                                    error = context.getString(R.string.vault_answers_short)
+                                    return@SecurityQuestionsForm
+                                }
+                                scope.launch {
+                                    val encoder = Base64.getEncoder()
+                                    val creds = withContext(Dispatchers.Default) {
+                                        val salt1 = PinSecurity.generateSalt()
+                                        val hash1 = PinSecurity.hashAnswer(q1, salt1)
+                                        val salt2 = PinSecurity.generateSalt()
+                                        val hash2 = PinSecurity.hashAnswer(q2, salt2)
+                                        val salt3 = PinSecurity.generateSalt()
+                                        val hash3 = PinSecurity.hashAnswer(q3, salt3)
+                                        listOf(salt1, hash1, salt2, hash2, salt3, hash3)
+                                    }
+                                    container.preferences.setVaultRecovery(
+                                        q1Hash = encoder.encodeToString(creds[1]),
+                                        q1Salt = encoder.encodeToString(creds[0]),
+                                        q2Hash = encoder.encodeToString(creds[3]),
+                                        q2Salt = encoder.encodeToString(creds[2]),
+                                        q3Hash = encoder.encodeToString(creds[5]),
+                                        q3Salt = encoder.encodeToString(creds[4]),
+                                    )
+                                    q1 = ""; q2 = ""; q3 = ""; error = null
+                                    stage = VaultAuthStage.PIN_ENTRY
+                                    unlocked = true
+                                    snackbarHostState.showSnackbar(context.getString(R.string.vault_recovery_saved))
+                                }
+                            },
+                            onCancel = null,
+                        )
+                    }
+
+                    VaultAuthStage.RECOVER_ANSWERS -> {
+                        SecurityQuestionsForm(
+                            title = stringResource(R.string.vault_recover_title),
+                            subtitle = stringResource(R.string.vault_recovery_setup_desc),
+                            buttonLabel = stringResource(R.string.vault_verify_answers),
+                            q1 = q1,
+                            q2 = q2,
+                            q3 = q3,
+                            onQ1Change = { q1 = it; error = null },
+                            onQ2Change = { q2 = it; error = null },
+                            onQ3Change = { q3 = it; error = null },
+                            error = error,
+                            onSubmit = {
+                                if (!prefs.hasRecoveryQuestions) return@SecurityQuestionsForm
+                                scope.launch {
+                                    val decoder = Base64.getDecoder()
+                                    val verified = withContext(Dispatchers.Default) {
+                                        PinSecurity.verifyAnswer(
+                                            q1,
+                                            decoder.decode(prefs.vaultQ1Salt),
+                                            decoder.decode(prefs.vaultQ1Hash),
+                                        ) && PinSecurity.verifyAnswer(
+                                            q2,
+                                            decoder.decode(prefs.vaultQ2Salt),
+                                            decoder.decode(prefs.vaultQ2Hash),
+                                        ) && PinSecurity.verifyAnswer(
+                                            q3,
+                                            decoder.decode(prefs.vaultQ3Salt),
+                                            decoder.decode(prefs.vaultQ3Hash),
+                                        )
+                                    }
+                                    if (verified) {
+                                        container.preferences.setVaultAttempts(0, 0)
+                                        q1 = ""; q2 = ""; q3 = ""; pin = ""; setupPin = null; error = null
+                                        stage = VaultAuthStage.RESET_PIN
+                                    } else {
+                                        error = context.getString(R.string.vault_recovery_wrong)
+                                    }
+                                }
+                            },
+                            onCancel = {
+                                q1 = ""; q2 = ""; q3 = ""; error = null
+                                stage = VaultAuthStage.PIN_ENTRY
+                            },
+                        )
+                    }
+
+                    VaultAuthStage.PIN_ENTRY, VaultAuthStage.RESET_PIN -> {
+                        val isCreateFlow = firstSetup || stage == VaultAuthStage.RESET_PIN
+                        val titleRes = when {
+                            setupPin != null -> R.string.vault_pin_confirm
+                            stage == VaultAuthStage.RESET_PIN -> R.string.vault_set_new_pin
+                            firstSetup -> R.string.vault_pin_setup
+                            else -> R.string.vault_pin_enter
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = if (stage == VaultAuthStage.RESET_PIN) Icons.Rounded.Key else Icons.Rounded.Shield,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            Text(
+                                text = stringResource(titleRes),
+                                style = MaterialTheme.typography.titleLarge,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                repeat(6) { idx ->
+                                    val filled = idx < pin.length
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (filled) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.surfaceVariant,
+                                            )
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                                shape = CircleShape,
+                                            ),
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 22.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                error?.let {
+                                    Text(
+                                        text = it,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                    )
+                                }
+                            }
+                            val wait = if (stage == VaultAuthStage.RESET_PIN) 0L else (prefs.vaultLockoutUntilMs - now).coerceAtLeast(0)
+                            if (wait > 0) {
+                                StudioCard {
+                                    Text(
+                                        text = stringResource(R.string.vault_cooldown, (wait + 999) / 1000),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            } else {
+                                (1..3).forEach { row ->
+                                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                        ((row - 1) * 3 + 1..row * 3).forEach { digit ->
+                                            PinKeypadDigit(
+                                                label = digit.toString(),
+                                                onClick = { if (pin.length < 6) { pin += digit.toString(); error = null } },
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    PinKeypadIcon(
+                                        icon = Icons.Rounded.Clear,
+                                        label = stringResource(R.string.clear),
+                                        onClick = { pin = ""; error = null },
+                                    )
+                                    PinKeypadDigit(
+                                        label = "0",
+                                        onClick = { if (pin.length < 6) { pin += "0"; error = null } },
+                                    )
+                                    PinKeypadIcon(
+                                        icon = Icons.AutoMirrored.Rounded.Backspace,
+                                        label = "⌫",
+                                        onClick = { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
+                                    )
+                                }
+                                StudioPrimaryButton(
+                                    text = stringResource(R.string.unlock),
+                                    onClick = {
+                                        scope.launch {
+                                            if (pin.length != 6) {
+                                                error = context.getString(R.string.vault_pin_six)
+                                                return@launch
+                                            }
+                                            if (isCreateFlow) {
+                                                if (setupPin == null) {
+                                                    setupPin = pin
+                                                    pin = ""
+                                                    error = null
+                                                } else if (setupPin == pin) {
+                                                    val salt = PinSecurity.generateSalt()
+                                                    val hash = withContext(Dispatchers.Default) { PinSecurity.hashPin(pin, salt) }
+                                                    container.preferences.setVaultPin(
+                                                        Base64.getEncoder().encodeToString(hash),
+                                                        Base64.getEncoder().encodeToString(salt),
+                                                    )
+                                                    container.preferences.setVaultAttempts(0, 0)
+                                                    pin = ""
+                                                    setupPin = null
+                                                    error = null
+                                                    if (!prefs.hasRecoveryQuestions) {
+                                                        q1 = ""; q2 = ""; q3 = ""
+                                                        stage = VaultAuthStage.SETUP_RECOVERY
+                                                    } else {
+                                                        stage = VaultAuthStage.PIN_ENTRY
+                                                        unlocked = true
+                                                    }
+                                                } else {
+                                                    setupPin = null
+                                                    pin = ""
+                                                    error = context.getString(R.string.vault_pin_mismatch)
+                                                }
+                                            } else {
+                                                val salt = Base64.getDecoder().decode(prefs.vaultPinSalt)
+                                                val hash = Base64.getDecoder().decode(prefs.vaultPinHash)
+                                                val ok = withContext(Dispatchers.Default) { PinSecurity.verifyPin(pin, salt, hash) }
+                                                if (ok) {
+                                                    container.preferences.setVaultAttempts(0, 0)
+                                                    unlocked = true
+                                                    error = null
+                                                } else {
+                                                    val attempts = prefs.vaultFailedAttempts + 1
+                                                    container.preferences.setVaultAttempts(
+                                                        if (attempts >= PinSecurity.MAX_ATTEMPTS) 0 else attempts,
+                                                        if (attempts >= PinSecurity.MAX_ATTEMPTS) System.currentTimeMillis() + PinSecurity.LOCKOUT_MS else 0,
+                                                    )
+                                                    error = context.getString(R.string.vault_pin_wrong)
+                                                }
+                                                pin = ""
+                                            }
+                                        }
+                                    },
+                                )
+                                if (stage == VaultAuthStage.RESET_PIN) {
+                                    TextButton(onClick = {
+                                        pin = ""; setupPin = null; error = null
+                                        stage = VaultAuthStage.PIN_ENTRY
+                                    }) {
+                                        Text(stringResource(R.string.cancel))
+                                    }
+                                } else if (!firstSetup) {
+                                    if (prefs.hasRecoveryQuestions) {
+                                        TextButton(onClick = {
+                                            q1 = ""; q2 = ""; q3 = ""; pin = ""; error = null
+                                            stage = VaultAuthStage.RECOVER_ANSWERS
+                                        }) {
+                                            Text(stringResource(R.string.vault_forgot_pin))
+                                        }
+                                    } else {
+                                        Text(
+                                            text = stringResource(R.string.vault_recovery_not_set),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                if (!firstSetup && stage == VaultAuthStage.PIN_ENTRY && activity != null &&
+                                    BiometricManager.from(context).canAuthenticate(
+                                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
+                                    ) == BiometricManager.BIOMETRIC_SUCCESS
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val prompt = BiometricPrompt(
+                                                activity,
+                                                ContextCompat.getMainExecutor(context),
+                                                object : BiometricPrompt.AuthenticationCallback() {
+                                                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                                                        unlocked = true
+                                                        error = null
+                                                        scope.launch { container.preferences.setVaultAttempts(0, 0) }
+                                                    }
+                                                },
+                                            )
+                                            prompt.authenticate(
+                                                BiometricPrompt.PromptInfo.Builder()
+                                                    .setTitle(context.getString(R.string.vault))
+                                                    .setSubtitle(context.getString(R.string.vault_biometric))
+                                                    .setNegativeButtonText(context.getString(R.string.cancel))
+                                                    .build(),
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Fingerprint, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.size(8.dp))
+                                        Text(stringResource(R.string.vault_biometric))
                                     }
                                 }
                             }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { pin = pin.dropLast(1) }) { Text("⌫") }
-                            OutlinedButton(onClick = { if (pin.length < 6) pin += "0" }, modifier = Modifier.size(72.dp).padding(4.dp)) { Text("0") }
-                            TextButton(onClick = {
-                                scope.launch {
-                                    if (pin.length != 6) {
-                                        error = context.getString(R.string.vault_pin_six)
-                                    } else if (firstSetup) {
-                                        if (setupPin == null) {
-                                            setupPin = pin; pin = ""; error = context.getString(R.string.vault_pin_confirm)
-                                        } else if (setupPin == pin) {
-                                            val salt = PinSecurity.generateSalt()
-                                            val hash = withContext(Dispatchers.Default) { PinSecurity.hashPin(pin, salt) }
-                                            container.preferences.setVaultPin(
-                                                Base64.getEncoder().encodeToString(hash),
-                                                Base64.getEncoder().encodeToString(salt),
-                                            )
-                                            container.preferences.setVaultAttempts(0, 0)
-                                            unlocked = true; pin = ""; setupPin = null; error = null
-                                        } else {
-                                            setupPin = null; pin = ""; error = context.getString(R.string.vault_pin_mismatch)
-                                        }
-                                    } else {
-                                        val salt = Base64.getDecoder().decode(prefs.vaultPinSalt)
-                                        val hash = Base64.getDecoder().decode(prefs.vaultPinHash)
-                                        val ok = withContext(Dispatchers.Default) { PinSecurity.verifyPin(pin, salt, hash) }
-                                        if (ok) {
-                                            container.preferences.setVaultAttempts(0, 0)
-                                            unlocked = true; error = null
-                                        } else {
-                                            val attempts = prefs.vaultFailedAttempts + 1
-                                            container.preferences.setVaultAttempts(
-                                                if (attempts >= PinSecurity.MAX_ATTEMPTS) 0 else attempts,
-                                                if (attempts >= PinSecurity.MAX_ATTEMPTS) System.currentTimeMillis() + PinSecurity.LOCKOUT_MS else 0,
-                                            )
-                                            error = context.getString(R.string.vault_pin_wrong)
-                                        }
-                                        pin = ""
-                                    }
-                                }
-                            }) { Text(stringResource(R.string.unlock)) }
-                        }
-                        if (!firstSetup && activity != null && BiometricManager.from(context).canAuthenticate(
-                                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
-                            ) == BiometricManager.BIOMETRIC_SUCCESS
-                        ) {
-                            TextButton(onClick = {
-                                val prompt = BiometricPrompt(
-                                    activity,
-                                    ContextCompat.getMainExecutor(context),
-                                    object : BiometricPrompt.AuthenticationCallback() {
-                                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                                            unlocked = true
-                                            error = null
-                                            scope.launch { container.preferences.setVaultAttempts(0, 0) }
-                                        }
-                                    },
-                                )
-                                prompt.authenticate(
-                                    BiometricPrompt.PromptInfo.Builder()
-                                        .setTitle(context.getString(R.string.vault))
-                                        .setSubtitle(context.getString(R.string.vault_biometric))
-                                        .setNegativeButtonText(context.getString(R.string.cancel))
-                                        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)
-                                        .build(),
-                                )
-                            }) { Text(stringResource(R.string.vault_biometric)) }
-                        }
                     }
                 }
             } else {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { gallery.launch("video/*") }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.vault_import_video)) }
-                    OutlinedButton(onClick = { gallery.launch("image/*") }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.vault_import_image)) }
+                if (!prefs.hasRecoveryQuestions) {
+                    StudioCard(
+                        onClick = {
+                            unlocked = false
+                            opened = null
+                            q1 = ""; q2 = ""; q3 = ""; error = null
+                            stage = VaultAuthStage.SETUP_RECOVERY
+                        },
+                        accentBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Icon(Icons.Rounded.Security, null, tint = MaterialTheme.colorScheme.primary)
+                            Column(Modifier.weight(1f)) {
+                                Text(stringResource(R.string.vault_recovery_setup_title), style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    stringResource(R.string.vault_recovery_setup_desc),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { gallery.launch("video/*") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) { Text(stringResource(R.string.vault_import_video)) }
+                    OutlinedButton(
+                        onClick = { gallery.launch("image/*") },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    ) { Text(stringResource(R.string.vault_import_image)) }
                 }
                 if (media.isEmpty()) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        EmptyStateCard(stringResource(R.string.empty_vault))
+                        EmptyStateCard(stringResource(R.string.empty_vault), icon = Icons.Rounded.Lock)
                     }
                 } else {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(media, key = { it.id }) { item ->
                             VaultItem(
                                 item = item,
@@ -317,7 +672,9 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                             val encrypted = item.filePath?.let(::File)?.takeIf { it.isFile }
                                                 ?: error(context.getString(R.string.read_media_failed))
                                             withContext(Dispatchers.IO) {
-                                                val temp = File(context.cacheDir, "restore_${item.id}_${encrypted.nameWithoutExtension}")
+                                                val fallbackExt = defaultExtensionFor(item.mediaType)
+                                                val decryptedName = encrypted.nameWithoutExtension.ifBlank { "restore_${item.id}.$fallbackExt" }
+                                                val temp = File(context.cacheDir, "restore/$decryptedName").also { it.parentFile?.mkdirs() }
                                                 try {
                                                     VaultCrypto.decrypt(encrypted, temp)
                                                     val kind = when (item.mediaType) {
@@ -344,26 +701,148 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                         }
                     }
                 }
-                TextButton(onClick = { unlocked = false; opened = null }) { Text(stringResource(R.string.lock_vault)) }
+                OutlinedButton(
+                    onClick = { unlocked = false; opened = null },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(stringResource(R.string.lock_vault))
+                }
             }
             error?.takeIf { unlocked }?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(6.dp))
         }
         SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp))
     }
 }
 
 @Composable
+private fun PinKeypadDigit(label: String, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PinKeypadIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .size(56.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SecurityQuestionsForm(
+    title: String,
+    subtitle: String,
+    buttonLabel: String,
+    q1: String,
+    q2: String,
+    q3: String,
+    onQ1Change: (String) -> Unit,
+    onQ2Change: (String) -> Unit,
+    onQ3Change: (String) -> Unit,
+    error: String?,
+    onSubmit: () -> Unit,
+    onCancel: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        StudioCard {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        StudioCard {
+            Text(stringResource(R.string.vault_recovery_q1), style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = q1,
+                onValueChange = onQ1Change,
+                label = { Text(stringResource(R.string.vault_answer_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.vault_recovery_q2), style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = q2,
+                onValueChange = onQ2Change,
+                label = { Text(stringResource(R.string.vault_answer_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(stringResource(R.string.vault_recovery_q3), style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = q3,
+                onValueChange = onQ3Change,
+                label = { Text(stringResource(R.string.vault_answer_hint)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+            )
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        StudioPrimaryButton(text = buttonLabel, onClick = onSubmit)
+        if (onCancel != null) {
+            TextButton(onClick = onCancel, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text(stringResource(R.string.cancel))
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
 private fun VaultItem(item: MediaItemEntity, onPreview: () -> Unit, onRestore: () -> Unit, onDelete: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
-    Card {
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(item.title, style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onPreview) { Text(stringResource(R.string.vault_preview)) }
-                TextButton(onClick = onRestore) { Text(stringResource(R.string.vault_restore)) }
-                TextButton(onClick = { confirm = true }) { Text(stringResource(R.string.delete)) }
-            }
+    StudioCard {
+        Text(item.title, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onPreview) { Text(stringResource(R.string.vault_preview)) }
+            TextButton(onClick = onRestore) { Text(stringResource(R.string.vault_restore)) }
+            TextButton(onClick = { confirm = true }) { Text(stringResource(R.string.delete)) }
         }
     }
     if (confirm) {

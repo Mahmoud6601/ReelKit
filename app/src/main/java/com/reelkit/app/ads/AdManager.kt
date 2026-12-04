@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.util.Log
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -19,8 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -50,12 +49,7 @@ import kotlin.coroutines.resume
 fun AdBannerSlot(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    val density = LocalDensity.current.density.coerceAtLeast(1f)
-    val widthDp = (LocalWindowInfo.current.containerSize.width / density).toInt().coerceAtLeast(320)
     val online = remember(context) { AdManager.isOnline(context) }
-    val adaptiveSize = remember(context, widthDp) {
-        AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, widthDp)
-    }
     var adFailed by remember { mutableStateOf(false) }
     var adViewRef by remember { mutableStateOf<AdView?>(null) }
 
@@ -72,41 +66,52 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
     }
 
     if (online && !adFailed) {
-        Box(
-            modifier.fillMaxWidth().heightIn(min = adaptiveSize.height.dp),
+        BoxWithConstraints(
+            modifier = modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            AndroidView(
-                modifier = Modifier.wrapContentWidth(),
-                factory = { viewContext ->
-                    AdView(viewContext).apply {
-                        setAdSize(adaptiveSize)
-                        adUnitId = AdConfig.BANNER
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        )
-                        adListener = object : AdListener() {
-                            override fun onAdLoaded() {
-                                adFailed = false
-                                Log.d("ReelKitAds", "Banner loaded (${adaptiveSize.width}x${adaptiveSize.height})")
-                            }
+            val widthDp = maxWidth.value.toInt().coerceIn(280, 720)
+            val adaptiveSize = remember(context, widthDp) {
+                AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, widthDp)
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = adaptiveSize.height.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                AndroidView(
+                    modifier = Modifier.wrapContentWidth(),
+                    factory = { viewContext ->
+                        AdView(viewContext).apply {
+                            setAdSize(adaptiveSize)
+                            adUnitId = AdConfig.BANNER
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                            )
+                            adListener = object : AdListener() {
+                                override fun onAdLoaded() {
+                                    adFailed = false
+                                    Log.d("ReelKitAds", "Banner loaded (${adaptiveSize.width}x${adaptiveSize.height})")
+                                }
 
-                            override fun onAdFailedToLoad(error: LoadAdError) {
-                                adFailed = true
-                                Log.w("ReelKitAds", "Banner failed: ${error.message}")
+                                override fun onAdFailedToLoad(error: LoadAdError) {
+                                    adFailed = true
+                                    Log.w("ReelKitAds", "Banner failed: ${error.message}")
+                                }
                             }
+                            adViewRef = this
+                            loadAd(AdRequest.Builder().build())
                         }
-                        adViewRef = this
-                        loadAd(AdRequest.Builder().build())
-                    }
-                },
-                onRelease = { view ->
-                    if (adViewRef === view) adViewRef = null
-                    view.destroy()
-                },
-            )
+                    },
+                    onRelease = { view ->
+                        if (adViewRef === view) adViewRef = null
+                        view.destroy()
+                    },
+                )
+            }
         }
     }
 }

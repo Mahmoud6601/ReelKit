@@ -53,6 +53,8 @@ import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.tools.Media3Export
 import com.reelkit.app.ui.components.ReelKitTopBar
+import com.reelkit.app.ui.components.StudioCard
+import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.VideoPlayerCard
 import com.reelkit.app.ui.components.localizedCollectionName
 import com.reelkit.app.vault.VaultCrypto
@@ -189,12 +191,14 @@ fun LinkSaverScreen(
                         Text(stringResource(R.string.clear))
                     }
                 }
-                Button(onClick = { checkAndFetch(url) }, enabled = url.isNotBlank() && !busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(stringResource(R.string.check_fetch))
-                }
+                StudioPrimaryButton(
+                    text = stringResource(R.string.check_fetch),
+                    onClick = { checkAndFetch(url) },
+                    enabled = url.isNotBlank() && !busy,
+                )
                 if (busy) {
-                    Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(stringResource(R.string.downloading))
                             LinearProgressIndicator(progress = { (progress?.percent ?: 0) / 100f }, modifier = Modifier.fillMaxWidth())
                             Text(if ((progress?.totalBytes ?: 0) > 0) "${progress!!.bytesRead / 1024} / ${progress!!.totalBytes / 1024} KB" else "${progress?.bytesRead ?: 0} B")
@@ -295,14 +299,11 @@ fun LinkSaverScreen(
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            AdBannerSlot(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            AdBannerSlot()
         }
         SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
     }
 
-    if (accepted == true && initialUrl != null && !busy && output == null && error == null) {
-        LaunchedEffect(initialUrl) { checkAndFetch(initialUrl) }
-    }
     if (accepted == false) {
         AlertDialog(
             onDismissRequest = {},

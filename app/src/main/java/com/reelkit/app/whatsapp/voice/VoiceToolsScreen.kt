@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,6 +53,8 @@ import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.ui.components.ReelKitTopBar
+import com.reelkit.app.ui.components.StudioChoiceChip
+import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.VideoPlayerCard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -189,8 +190,8 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                         )
                         Text(stringResource(R.string.audiogram_format))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(!square, { square = false }, label = { Text(stringResource(R.string.format_vertical_9_16)) })
-                            FilterChip(square, { square = true }, label = { Text(stringResource(R.string.format_square_1_1)) })
+                            StudioChoiceChip(!square, { square = false }, stringResource(R.string.format_vertical_9_16))
+                            StudioChoiceChip(square, { square = true }, stringResource(R.string.format_square_1_1))
                         }
                         Text(stringResource(R.string.audiogram_theme))
                         AudiogramRenderer.themes.forEachIndexed { index, name ->
@@ -293,7 +294,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                 message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Spacer(Modifier.height(8.dp))
             }
-            AdBannerSlot(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+            AdBannerSlot()
         }
         SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
     }

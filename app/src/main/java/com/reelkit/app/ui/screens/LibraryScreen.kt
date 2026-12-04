@@ -32,7 +32,6 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -68,6 +67,7 @@ import com.reelkit.app.data.db.MediaType
 import com.reelkit.app.data.db.TagEntity
 import com.reelkit.app.di.AppContainer
 import com.reelkit.app.media.MediaStoreSaver
+import com.reelkit.app.ui.components.StudioChoiceChip
 import com.reelkit.app.ui.components.MediaThumbnail
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.VideoPlayerCard
@@ -122,22 +122,26 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                 shape = RoundedCornerShape(18.dp),
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(type == null, { type = null }, label = { Text(stringResource(R.string.filter_all)) }) }
+                item { StudioChoiceChip(type == null, { type = null }, stringResource(R.string.filter_all)) }
                 MediaType.entries.forEach { t ->
                     item {
-                        FilterChip(type == t, { type = t }, label = { Text(localizedMediaType(t)) })
+                        StudioChoiceChip(type == t, { type = t }, localizedMediaType(t))
                     }
                 }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { FilterChip(collection == null, { collection = null }, label = { Text(stringResource(R.string.all_media)) }) }
+                item { StudioChoiceChip(collection == null, { collection = null }, stringResource(R.string.all_media)) }
                 items(collections, key = { it.id }) { c ->
-                    FilterChip(
-                        collection == c.id,
-                        { collection = c.id },
-                        label = { Text(localizedCollectionName(c)) },
-                        trailingIcon = if (!c.isSystem) ({ IconButton(onClick = { editTarget = c; collectionDialog = true }) { Text("⋮") } }) else null,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        StudioChoiceChip(
+                            collection == c.id,
+                            { collection = c.id },
+                            localizedCollectionName(c),
+                        )
+                        if (!c.isSystem) {
+                            IconButton(onClick = { editTarget = c; collectionDialog = true }) { Text("⋮") }
+                        }
+                    }
                 }
                 item {
                     AssistChip(
@@ -149,8 +153,8 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
             }
             if (tags.isNotEmpty()) {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { FilterChip(tag == null, { tag = null }, label = { Text(stringResource(R.string.filter_tags)) }) }
-                    items(tags) { t -> FilterChip(tag == t.name, { tag = t.name }, label = { Text("#${t.name}") }) }
+                    item { StudioChoiceChip(tag == null, { tag = null }, stringResource(R.string.filter_tags)) }
+                    items(tags) { t -> StudioChoiceChip(tag == t.name, { tag = t.name }, "#${t.name}") }
                 }
             }
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -415,19 +419,19 @@ private fun CollectionEditorDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.collection_name)) })
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(colors.size) { index ->
-                        FilterChip(
+                        StudioChoiceChip(
                             accent == index,
                             { accent = index },
-                            label = { Text(stringResource(listOf(R.string.color_coral, R.string.color_violet, R.string.color_cyan, R.string.color_emerald, R.string.color_amber)[index])) },
+                            stringResource(listOf(R.string.color_coral, R.string.color_violet, R.string.color_cyan, R.string.color_emerald, R.string.color_amber)[index]),
                         )
                     }
                 }
                 val iconGlyphs = listOf("▣", "♥", "▶", "♫", "★")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(iconGlyphs.size) { index ->
-                        FilterChip(iconIndex == index, { iconIndex = index }, label = { Text(iconGlyphs[index]) })
+                        StudioChoiceChip(iconIndex == index, { iconIndex = index }, iconGlyphs[index])
                     }
                 }
                 if (existing != null) TextButton(onClick = { onDelete(existing) }) { Text(stringResource(R.string.delete_collection)) }

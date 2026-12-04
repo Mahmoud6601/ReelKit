@@ -4,49 +4,121 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.reelkit.app.data.prefs.ThemeMode
 
-private val Obsidian = Color(0xFF0B0D12)
-private val StudioSurface = Color(0xFF151923)
-private val Elevated = Color(0xFF1E2433)
-private val Coral = Color(0xFFFF4D6D)
-private val Violet = Color(0xFF7B61FF)
-private val Cyan = Color(0xFF22D3EE)
+private val Obsidian = Color(0xFF0B0D14)
+private val StudioSurface = Color(0xFF141824)
+private val ElevatedDark = Color(0xFF1C2233)
+private val DarkOutline = Color(0xFF333C52)
+private val DarkOutlineVariant = Color(0xFF232A3C)
+
+private val Porcelain = Color(0xFFF6F7FB)
+private val PureWhite = Color(0xFFFFFFFF)
+private val SoftTint = Color(0xFFEEF1F8)
+private val LightOutline = Color(0xFFC5CDDC)
+private val LightOutlineVariant = Color(0xFFE3E8F2)
+
+private val CoralDark = Color(0xFFFF4D6D)
+private val CoralLight = Color(0xFFE11D48)
+private val VioletDark = Color(0xFF7B61FF)
+private val VioletLight = Color(0xFF635BFF)
+private val CyanDark = Color(0xFF22D3EE)
+private val CyanLight = Color(0xFF0891B2)
 private val Success = Color(0xFF10B981)
 private val Warning = Color(0xFFF59E0B)
 
 private val DarkColors = darkColorScheme(
-    primary = Coral, onPrimary = Color.White, secondary = Violet, onSecondary = Color.White,
-    tertiary = Cyan, background = Obsidian, onBackground = Color(0xFFF4F5F8),
-    surface = StudioSurface, onSurface = Color(0xFFF4F5F8), surfaceVariant = Elevated,
-    onSurfaceVariant = Color(0xFFB4BAC8), error = Color(0xFFFF6B6B),
-)
-private val LightColors = lightColorScheme(
-    primary = Color(0xFFCA2949), onPrimary = Color.White, secondary = Color(0xFF6549E7),
-    onSecondary = Color.White, tertiary = Color(0xFF007F96), background = Color(0xFFF5F6FA),
-    onBackground = Color(0xFF171923), surface = Color.White, onSurface = Color(0xFF171923),
-    surfaceVariant = Color(0xFFE9EBF2), onSurfaceVariant = Color(0xFF535968),
+    primary = CoralDark,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF3E1624),
+    onPrimaryContainer = Color(0xFFFFD9E0),
+    secondary = VioletDark,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFF231D46),
+    onSecondaryContainer = Color(0xFFE0DAFF),
+    tertiary = CyanDark,
+    background = Obsidian,
+    surface = StudioSurface,
+    surfaceVariant = ElevatedDark,
+    onBackground = Color(0xFFF8FAFC),
+    onSurface = Color(0xFFF8FAFC),
+    onSurfaceVariant = Color(0xFF9AA5BA),
+    outline = DarkOutline,
+    outlineVariant = DarkOutlineVariant,
 )
 
-private val StudioTypography = androidx.compose.material3.Typography(
-    displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.6).sp),
-    headlineMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 25.sp, lineHeight = 31.sp),
-    titleLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp),
-    bodyLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 14.sp, lineHeight = 20.sp),
-    labelLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 19.sp),
+private val LightColors = lightColorScheme(
+    primary = CoralLight,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFFFE4EA),
+    onPrimaryContainer = Color(0xFF881337),
+    secondary = VioletLight,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFEDE9FE),
+    onSecondaryContainer = Color(0xFF312E81),
+    tertiary = CyanLight,
+    background = Porcelain,
+    surface = PureWhite,
+    surfaceVariant = SoftTint,
+    onBackground = Color(0xFF0F172A),
+    onSurface = Color(0xFF0F172A),
+    onSurfaceVariant = Color(0xFF525E75),
+    outline = LightOutline,
+    outlineVariant = LightOutlineVariant,
+)
+
+private val StudioTypography = Typography(
+    headlineSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 24.sp,
+        lineHeight = 30.sp,
+    ),
+    titleLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 21.sp,
+        lineHeight = 27.sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 17.sp,
+        lineHeight = 23.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+    ),
+    labelLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+    ),
 )
 
 @Composable
@@ -64,23 +136,35 @@ fun ReelKitTheme(themeMode: ThemeMode, content: @Composable () -> Unit) {
             val insets = WindowCompat.getInsetsController(window, view)
             insets.isAppearanceLightStatusBars = !isDark
             insets.isAppearanceLightNavigationBars = !isDark
-            if (Build.VERSION.SDK_INT < 35) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
                 @Suppress("DEPRECATION")
-                run {
-                    window.statusBarColor = scheme.background.toArgb()
-                    window.navigationBarColor = scheme.background.toArgb()
-                }
+                window.statusBarColor = scheme.background.toArgb()
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = scheme.surface.toArgb()
             }
         }
     }
-    MaterialTheme(colorScheme = scheme, typography = StudioTypography, content = content)
+    MaterialTheme(
+        colorScheme = scheme,
+        typography = StudioTypography,
+        content = content,
+    )
 }
 
 object ReelKitPalette {
-    val coral = Coral
-    val violet = Violet
-    val cyan = Cyan
+    val coral = CoralLight
+    val coralBright = CoralDark
+    val violet = VioletLight
+    val violetBright = VioletDark
+    val cyan = CyanLight
+    val cyanBright = CyanDark
     val success = Success
     val warning = Warning
-    val card = Elevated
+    val card = ElevatedDark
+    val cardBorder = 1.dp
+    val cardElevation = 1.5.dp
+    val brandGradient: Brush = Brush.linearGradient(listOf(CoralLight, VioletDark))
+    val subtleGradient: Brush = Brush.horizontalGradient(
+        listOf(CoralLight.copy(alpha = 0.10f), VioletDark.copy(alpha = 0.10f)),
+    )
 }
