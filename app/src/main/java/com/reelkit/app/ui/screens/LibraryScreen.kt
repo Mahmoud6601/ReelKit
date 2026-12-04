@@ -319,7 +319,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                         scope.launch {
                             runCatching {
                                 val shareUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
-                                    MediaStoreSaver.shareUriForFile(context, it)
+                                    MediaStoreSaver.prepareShareUri(context, it)
                                 } ?: item.uriString.toUri()
                                 com.reelkit.app.ads.AdManager.showInterstitialBeforeAction(context) {
                                     MediaStoreSaver.shareFile(context, shareUri, shareMimeForType(item.mediaType))
@@ -386,11 +386,13 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                         item {
                             AssistChip(
                                 onClick = {
-                                    val openUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
-                                        MediaStoreSaver.shareUriForFile(context, it)
-                                    } ?: item.uriString.toUri()
-                                    onOpenTool(route, openUri)
-                                    selected = null
+                                    scope.launch {
+                                        val openUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
+                                            MediaStoreSaver.prepareShareUri(context, it)
+                                        } ?: item.uriString.toUri()
+                                        onOpenTool(route, openUri)
+                                        selected = null
+                                    }
                                 },
                                 label = { Text(stringResource(label)) },
                             )

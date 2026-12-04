@@ -282,10 +282,11 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                         OutlinedButton(
                             onClick = {
                                 scope.launch {
+                                    val shareUri = MediaStoreSaver.prepareShareUri(context, file)
                                     AdManager.showInterstitialBeforeAction(context) {
                                         MediaStoreSaver.shareFile(
                                             context,
-                                            MediaStoreSaver.shareUriForFile(context, file),
+                                            shareUri,
                                             if (isVideo) "video/mp4" else "audio/*",
                                         )
                                     }

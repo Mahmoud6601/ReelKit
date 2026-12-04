@@ -364,6 +364,9 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                         ReelKitRoute.StatusSplitter -> {
                                             val segments = StatusSplitPlanner.planSegments(metadata.durationMs, chunkMs)
                                             if (segments.isEmpty()) error(context.getString(R.string.media_empty))
+                                            if (!MediaValidator.hasEnoughSpaceForOutput(metadata.availableBytes, metadata.sizeBytes, metadata.sizeBytes)) {
+                                                error(context.getString(R.string.media_no_space))
+                                            }
                                             val partFiles = segments.mapIndexed { index, _ -> File(context.cacheDir, "${out.nameWithoutExtension}_part${index + 1}.mp4") }
                                             outputs = partFiles
                                             segmentRanges = segments
@@ -379,6 +382,9 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                         }
                                         ReelKitRoute.VideoCompressor -> {
                                             val plan = CompressionCalculator.calculate(metadata.durationMs, metadata.sizeBytes, metadata.width, metadata.height, preset, customMb)
+                                            if (!MediaValidator.hasEnoughSpaceForOutput(metadata.availableBytes, metadata.sizeBytes, plan.targetBytes)) {
+                                                error(context.getString(R.string.media_no_space))
+                                            }
                                             VideoCompressorEngine.compress(context, source, out, plan, metadata.width, metadata.height, metadata.sizeBytes)
                                         }
                                         ReelKitRoute.VerticalBlur -> Media3Export.export(context, source, out, effects = VerticalBlurEngine.verticalEffect(verticalWidth, verticalStyle))
@@ -449,8 +455,9 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                     Button(
                                         onClick = {
                                             scope.launch {
+                                                val shareUri = MediaStoreSaver.prepareShareUri(context, activePart)
                                                 AdManager.showInterstitialBeforeAction(context) {
-                                                    MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, activePart), "video/mp4")
+                                                    MediaStoreSaver.shareFile(context, shareUri, "video/mp4")
                                                 }
                                             }
                                         },
@@ -467,8 +474,9 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 Button(
                                     onClick = {
                                         scope.launch {
+                                            val shareUris = existingParts.map { MediaStoreSaver.prepareShareUri(context, it) }
                                             AdManager.showInterstitialBeforeAction(context) {
-                                                MediaStoreSaver.shareFiles(context, existingParts.map { MediaStoreSaver.shareUriForFile(context, it) }, "video/mp4")
+                                                MediaStoreSaver.shareFiles(context, shareUris, "video/mp4")
                                             }
                                         }
                                     },
@@ -525,10 +533,11 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             Button(
                                 onClick = {
                                     scope.launch {
+                                        val shareUri = MediaStoreSaver.prepareShareUri(context, completedOutput)
                                         AdManager.showInterstitialBeforeAction(context) {
                                             MediaStoreSaver.shareFile(
                                                 context,
-                                                MediaStoreSaver.shareUriForFile(context, completedOutput),
+                                                shareUri,
                                                 if (chosenKind == SavedMediaKind.IMAGE) {
                                                     if (png) "image/png" else "image/jpeg"
                                                 } else if (chosenKind == SavedMediaKind.AUDIO) {

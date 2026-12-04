@@ -103,6 +103,10 @@ object MediaStoreSaver {
         }
     }
 
+    suspend fun prepareShareUri(context: Context, file: File): Uri = withContext(Dispatchers.IO) {
+        shareUriForFile(context, file)
+    }
+
     fun shareUriForFile(context: Context, file: File): Uri {
         val canonical = file.canonicalFile
         val allowedRoots = listOf(
@@ -114,8 +118,15 @@ object MediaStoreSaver {
             canonical
         } else {
             val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
-            val staged = File(shareDir, canonical.name)
-            canonical.copyTo(staged, overwrite = true)
+            val unique = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(canonical.path.toByteArray())
+                .take(4)
+                .joinToString("") { "%02x".format(it) }
+            val ext = canonical.extension.takeIf { it.isNotBlank() }?.let { ".$it" }.orEmpty()
+            val staged = File(shareDir, "${canonical.nameWithoutExtension}_$unique$ext")
+            if (!staged.isFile || staged.length() != canonical.length() || staged.lastModified() < canonical.lastModified()) {
+                canonical.copyTo(staged, overwrite = true)
+            }
             staged
         }
         return FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", exposed)

@@ -238,8 +238,9 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton(onClick = {
                                     scope.launch {
+                                        val shareUri = MediaStoreSaver.prepareShareUri(context, made.sticker)
                                         AdManager.showInterstitialBeforeAction(context) {
-                                            MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, made.sticker), "image/webp")
+                                            MediaStoreSaver.shareFile(context, shareUri, "image/webp")
                                         }
                                     }
                                 }) {

@@ -56,7 +56,7 @@ object MediaValidator {
             else {
                 val available = listOf(context.cacheDir, context.filesDir)
                     .minOfOrNull { dir -> runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(0L) } ?: 0L
-                if (available < maxOf(size, 16L * 1024 * 1024)) MediaValidationResult.Invalid(MediaValidationError.NO_SPACE)
+                if (!hasEnoughSpace(available, size)) MediaValidationResult.Invalid(MediaValidationError.NO_SPACE)
                 else if (duration <= 0L) MediaValidationResult.Invalid(MediaValidationError.INVALID_METADATA)
                 else MediaValidationResult.Valid(MediaMetadataInfo(uri, size, duration, width, height, rotation, video != null, audio != null, video, audio, fps, bitrate, available))
             }
@@ -66,6 +66,14 @@ object MediaValidator {
         }
     } catch (_: Exception) {
         MediaValidationResult.Invalid(MediaValidationError.UNREADABLE)
+    }
+
+    fun hasEnoughSpace(availableBytes: Long, requiredBytes: Long): Boolean =
+        availableBytes >= requiredBytes.coerceAtLeast(1L)
+
+    fun hasEnoughSpaceForOutput(availableBytes: Long, inputSizeBytes: Long, estimatedOutputBytes: Long): Boolean {
+        val totalNeeded = inputSizeBytes.coerceAtLeast(0L) + estimatedOutputBytes.coerceAtLeast(0L)
+        return availableBytes >= totalNeeded.coerceAtLeast(1L)
     }
 
     private fun resolveSize(context: Context, uri: Uri): Long {

@@ -231,8 +231,9 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                         scope.launch {
                             runCatching {
                                 val file = withContext(Dispatchers.IO) { copyUri(context, uri) }
+                                val shareUri = MediaStoreSaver.prepareShareUri(context, file)
                                 AdManager.showInterstitialBeforeAction(context) {
-                                    MediaStoreSaver.shareFile(context, MediaStoreSaver.shareUriForFile(context, file), if (videoTab) "video/*" else "image/*")
+                                    MediaStoreSaver.shareFile(context, shareUri, if (videoTab) "video/*" else "image/*")
                                 }
                             }.onFailure { error = it.message }
                         }

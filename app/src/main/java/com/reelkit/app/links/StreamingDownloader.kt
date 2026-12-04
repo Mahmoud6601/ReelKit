@@ -17,8 +17,7 @@ data class DownloadProgress(val bytesRead: Long, val totalBytes: Long, val perce
 class StreamingDownloader {
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
         .build()
 
@@ -61,19 +60,38 @@ class StreamingDownloader {
                     }
                 }
             }
-            output.delete()
-            if (!partFile.renameTo(output)) {
-                partFile.copyTo(output, overwrite = true)
-                partFile.delete()
-            }
+            replaceAtomically(partFile, output)
         } catch (t: Throwable) {
             partFile.delete()
-            output.delete()
             throw t
         }
     }.flowOn(Dispatchers.IO)
 
     companion object {
         private const val MAX_DOWNLOAD_BYTES = 500L * 1024 * 1024
+
+        internal fun replaceAtomically(partFile: File, output: File) {
+            if (partFile.renameTo(output)) return
+            val backup = File(output.parentFile, "${output.name}.bak").apply { delete() }
+            val hadExisting = output.exists()
+            if (hadExisting && !output.renameTo(backup)) {
+                partFile.copyTo(output, overwrite = true)
+                partFile.delete()
+                return
+            }
+            try {
+                if (!partFile.renameTo(output)) {
+                    partFile.copyTo(output, overwrite = true)
+                    partFile.delete()
+                }
+                backup.delete()
+            } catch (t: Throwable) {
+                if (hadExisting && backup.exists() && !output.exists()) {
+                    backup.renameTo(output)
+                }
+                partFile.delete()
+                throw t
+            }
+        }
     }
 }

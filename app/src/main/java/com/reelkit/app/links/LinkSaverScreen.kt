@@ -240,10 +240,11 @@ fun LinkSaverScreen(
                         OutlinedButton(onClick = {
                             scope.launch {
                                 runCatching {
+                                    val shareUri = MediaStoreSaver.prepareShareUri(context, file)
                                     AdManager.showInterstitialBeforeAction(context) {
                                         MediaStoreSaver.shareFile(
                                             context,
-                                            MediaStoreSaver.shareUriForFile(context, file),
+                                            shareUri,
                                             if (file.extension == "m4a") "audio/*" else "video/*",
                                         )
                                     }
@@ -294,7 +295,7 @@ fun LinkSaverScreen(
                         ).forEach { (route, label) ->
                             item {
                                 AssistChip(
-                                    onClick = { onOpenTool(route, MediaStoreSaver.shareUriForFile(context, file)) },
+                                    onClick = { scope.launch { onOpenTool(route, MediaStoreSaver.prepareShareUri(context, file)) } },
                                     label = { Text(stringResource(label)) },
                                 )
                             }

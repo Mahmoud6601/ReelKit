@@ -19,11 +19,26 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android 36 platform and build-tools
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run JVM unit tests, Lint, and Debug APK build
-        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --no-daemon --console=plain
+      - name: Ensure gradlew is executable
+        run: chmod +x gradlew
+
+      - name: Run JVM unit tests
+        run: ./gradlew testDebugUnitTest --no-daemon --console=plain
+
+      - name: Run Android Lint
+        run: ./gradlew lintDebug --no-daemon --console=plain
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --no-daemon --console=plain
 
       - name: Upload Lint report
         if: always()
