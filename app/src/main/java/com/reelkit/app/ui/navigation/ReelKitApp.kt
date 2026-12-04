@@ -62,6 +62,9 @@ import com.reelkit.app.ui.screens.VaultScreen
 import com.reelkit.app.whatsapp.status.StatusSaverScreen
 import com.reelkit.app.whatsapp.stickers.StickerMakerScreen
 import com.reelkit.app.whatsapp.voice.VoiceToolsScreen
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +79,7 @@ fun ReelKitApp(
     val current = backStack?.destination?.route
     var sharedQueue by rememberSaveable { mutableStateOf(listOf<String>()) }
     var sharedQueueIsAudio by rememberSaveable { mutableStateOf(false) }
+    var chooserVisible by rememberSaveable { mutableStateOf(false) }
     val chooserUri = sharedQueue.firstOrNull()?.toUri()
     val tabs = listOf(
         Triple(ReelKitRoute.Home, R.string.home, Icons.Rounded.Home),
@@ -87,6 +91,13 @@ fun ReelKitApp(
 
     fun openUriTool(route: String, uri: Uri) {
         nav.navigate("$route?initialUri=${Uri.encode(uri.toString())}")
+    }
+
+    LaunchedEffect(current, sharedQueue) {
+        val currentBase = current?.substringBefore('?')
+        if (sharedQueue.isNotEmpty() && (currentBase == null || currentBase in tabPaths)) {
+            chooserVisible = true
+        }
     }
 
     fun navigateToTab(route: ReelKitRoute) {
@@ -108,13 +119,6 @@ fun ReelKitApp(
 
     LaunchedEffect(sharedIntent) {
         val intent = sharedIntent ?: return@LaunchedEffect
-        fun takePersistable(u: Uri) {
-            if ((intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-            }
-        }
         val uri = (
             if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
             else @Suppress("DEPRECATION") intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
@@ -131,14 +135,17 @@ fun ReelKitApp(
                 }
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> {
-                takePersistable(uri)
+                val staged = stageSharedUri(context, intent, uri, 0)
                 sharedQueueIsAudio = false
-                sharedQueue = listOf(uri.toString())
+                sharedQueue = listOf(staged)
+                chooserVisible = true
                 consumed = true
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("audio/") == true && uri != null -> {
-                takePersistable(uri)
-                openUriTool(ReelKitRoute.VoiceTools.path, uri)
+                val staged = stageSharedUri(context, intent, uri, 0)
+                sharedQueueIsAudio = true
+                sharedQueue = listOf(staged)
+                chooserVisible = true
                 consumed = true
             }
             intent.action == Intent.ACTION_SEND_MULTIPLE -> {
@@ -146,9 +153,10 @@ fun ReelKitApp(
                 else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
                 val list = uris.orEmpty()
                 if (list.isNotEmpty()) {
-                    list.forEach(::takePersistable)
+                    val staged = list.mapIndexed { idx, itemUri -> stageSharedUri(context, intent, itemUri, idx) }
                     sharedQueueIsAudio = intent.type?.startsWith("audio/") == true
-                    sharedQueue = list.map(Uri::toString)
+                    sharedQueue = staged
+                    chooserVisible = true
                     consumed = true
                 }
             }
@@ -231,63 +239,112 @@ fun ReelKitApp(
         }
     }
 
-    chooserUri?.let { uri ->
-        ModalBottomSheet(onDismissRequest = { sharedQueue = emptyList() }) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.choose_reelkit_tool), style = MaterialTheme.typography.titleLarge)
-                if (sharedQueue.size > 1) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            stringResource(R.string.shared_queue_count, sharedQueue.size),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(onClick = { sharedQueue = sharedQueue.drop(1) }) {
-                            Text(stringResource(R.string.skip_item))
+    if (chooserVisible) {
+        chooserUri?.let { uri ->
+            ModalBottomSheet(onDismissRequest = { sharedQueue = emptyList(); chooserVisible = false }) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.choose_reelkit_tool), style = MaterialTheme.typography.titleLarge)
+                    if (sharedQueue.size > 1) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                stringResource(R.string.shared_queue_count, sharedQueue.size),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(onClick = {
+                                if (sharedQueue.size <= 1) chooserVisible = false
+                                sharedQueue = sharedQueue.drop(1)
+                            }) {
+                                Text(stringResource(R.string.skip_item))
+                            }
                         }
                     }
-                }
-                LazyColumn {
-                    val toolChoices = if (sharedQueueIsAudio) {
-                        listOf(
-                            ReelKitRoute.VoiceTools,
-                            ReelKitRoute.AudioExtractor,
-                            ReelKitRoute.Vault,
-                        )
-                    } else {
-                        listOf(
-                            ReelKitRoute.StatusSplitter,
-                            ReelKitRoute.VideoCompressor,
-                            ReelKitRoute.AudioExtractor,
-                            ReelKitRoute.VerticalBlur,
-                            ReelKitRoute.QuickEdit,
-                            ReelKitRoute.FrameGrabber,
-                            ReelKitRoute.StickerMaker,
-                            ReelKitRoute.VoiceTools,
-                            ReelKitRoute.Vault,
-                        )
-                    }
-                    toolChoices.forEach { r ->
-                        item {
-                            val label = when (r) {
-                                ReelKitRoute.StatusSplitter -> R.string.status_splitter
-                                ReelKitRoute.VideoCompressor -> R.string.video_compressor
-                                ReelKitRoute.AudioExtractor -> R.string.audio_extractor
-                                ReelKitRoute.VerticalBlur -> R.string.vertical_blur
-                                ReelKitRoute.QuickEdit -> R.string.quick_edit
-                                ReelKitRoute.FrameGrabber -> R.string.frame_grabber
-                                ReelKitRoute.StickerMaker -> R.string.sticker_maker
-                                ReelKitRoute.VoiceTools -> R.string.voice_tools
-                                else -> R.string.vault
-                            }
-                            TextButton(onClick = { sharedQueue = sharedQueue.drop(1); openUriTool(r.path, uri) }) {
-                                Text(stringResource(label))
+                    LazyColumn {
+                        val toolChoices = if (sharedQueueIsAudio) {
+                            listOf(
+                                ReelKitRoute.VoiceTools,
+                                ReelKitRoute.AudioExtractor,
+                                ReelKitRoute.Vault,
+                            )
+                        } else {
+                            listOf(
+                                ReelKitRoute.StatusSplitter,
+                                ReelKitRoute.VideoCompressor,
+                                ReelKitRoute.AudioExtractor,
+                                ReelKitRoute.VerticalBlur,
+                                ReelKitRoute.QuickEdit,
+                                ReelKitRoute.FrameGrabber,
+                                ReelKitRoute.StickerMaker,
+                                ReelKitRoute.VoiceTools,
+                                ReelKitRoute.Vault,
+                            )
+                        }
+                        toolChoices.forEach { r ->
+                            item {
+                                val label = when (r) {
+                                    ReelKitRoute.StatusSplitter -> R.string.status_splitter
+                                    ReelKitRoute.VideoCompressor -> R.string.video_compressor
+                                    ReelKitRoute.AudioExtractor -> R.string.audio_extractor
+                                    ReelKitRoute.VerticalBlur -> R.string.vertical_blur
+                                    ReelKitRoute.QuickEdit -> R.string.quick_edit
+                                    ReelKitRoute.FrameGrabber -> R.string.frame_grabber
+                                    ReelKitRoute.StickerMaker -> R.string.sticker_maker
+                                    ReelKitRoute.VoiceTools -> R.string.voice_tools
+                                    else -> R.string.vault
+                                }
+                                TextButton(onClick = {
+                                    chooserVisible = false
+                                    sharedQueue = sharedQueue.drop(1)
+                                    openUriTool(r.path, uri)
+                                }) {
+                                    Text(stringResource(label))
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+private suspend fun stageSharedUri(
+    context: android.content.Context,
+    intent: Intent,
+    uri: Uri,
+    index: Int,
+): String {
+    if ((intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+        val persisted = runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            true
+        }.getOrDefault(false)
+        if (persisted) return uri.toString()
+    }
+    if (!uri.scheme.equals("content", ignoreCase = true)) {
+        return uri.toString()
+    }
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            val mime = context.contentResolver.getType(uri).orEmpty()
+            val ext = when {
+                mime.startsWith("audio/") -> "m4a"
+                mime.startsWith("image/") -> "jpg"
+                else -> "mp4"
+            }
+            val intakeDir = File(context.cacheDir, "shared_intake").apply { mkdirs() }
+            val dest = File(intakeDir, "shared_${System.currentTimeMillis()}_$index.$ext")
+            val assetSize = runCatching {
+                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+            }.getOrNull() ?: -1L
+            if (assetSize > 0L && intakeDir.usableSpace < assetSize + 16L * 1024 * 1024) {
+                return@runCatching uri.toString()
+            }
+            context.contentResolver.openInputStream(uri)?.use { src ->
+                dest.outputStream().use { dst -> src.copyTo(dst) }
+            } ?: return@runCatching uri.toString()
+            Uri.fromFile(dest).toString()
+        }.getOrDefault(uri.toString())
     }
 }
 

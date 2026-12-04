@@ -285,7 +285,7 @@
     <string name="vault_change_pin">Change PIN</string>
     <string name="vault_update_recovery">Update questions</string>
     <string name="vault_recovery_saved">Security questions updated</string>
-    <string name="already_under_whatsapp_limit">Already under 15 MB WhatsApp limit; optimizing stream compatibility.</string>
+    <string name="already_under_whatsapp_limit">Already under 15 MB WhatsApp limit.</string>
     <string name="job_already_running">Another processing task is currently running.</string>
     <string name="delete_collection_confirm">Delete this collection and unassign its items?</string>
     <string name="sticker_spec_ok">Ready for WhatsApp (512 × 512, ≤500 KB)</string>
@@ -304,4 +304,9 @@
     <string name="player_error">Unable to play this media file.</string>
     <string name="collection_options">Collection options</string>
     <string name="vault_key_invalidated">Device lock screen changed or was removed, permanently invalidating older biometric-locked Vault keys. Reset Vault to start fresh.</string>
+    <string name="storage_permission_required">Storage permission is required to save media on this Android version.</string>
+    <string name="fast_split_fallback_note">Fast split was incompatible with this video; re-encoded cleanly instead.</string>
+    <string name="mp3_unsupported_format">MP3 encoding requires a standard sample rate (got %1$dch @ %2$dHz). Export as M4A instead.</string>
+    <string name="whatsapp_copy_kept">Already WhatsApp-compatible and under 15 MB; kept original quality.</string>
+    <string name="not_enough_storage_space">Not enough storage space to complete this download.</string>
 </resources>

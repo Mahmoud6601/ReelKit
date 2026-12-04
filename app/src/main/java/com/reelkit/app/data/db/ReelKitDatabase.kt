@@ -28,9 +28,9 @@ abstract class ReelKitDatabase : RoomDatabase() {
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL("PRAGMA foreign_keys=OFF")
-                try {
-                    // 1. Deduplicate tags case-insensitively keeping lowest id and remap cross-refs
+                // Note: Room runs migrate() inside a transaction where SQLite treats PRAGMA foreign_keys as a no-op;
+                // orphan-safe joins below guarantee FK integrity before the transaction commits.
+                // 1. Deduplicate tags case-insensitively keeping lowest id and remap cross-refs
                     db.execSQL(
                         "CREATE TEMP TABLE `_tag_remap` AS " +
                             "SELECT t.`id` AS `old_id`, m.`keep_id` AS `new_id` " +
@@ -105,9 +105,6 @@ abstract class ReelKitDatabase : RoomDatabase() {
                     db.execSQL("DROP TABLE `sticker_items`")
                     db.execSQL("ALTER TABLE `sticker_items_new` RENAME TO `sticker_items`")
                     db.execSQL("CREATE INDEX IF NOT EXISTS `index_sticker_items_packIdentifier` ON `sticker_items` (`packIdentifier`)")
-                } finally {
-                    db.execSQL("PRAGMA foreign_keys=ON")
-                }
             }
         }
 

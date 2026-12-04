@@ -75,6 +75,7 @@ object VaultCrypto {
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(false)
         if (Build.VERSION.SDK_INT >= 30) {
             builder.setUserAuthenticationParameters(
                 AUTH_VALIDITY_SECONDS,

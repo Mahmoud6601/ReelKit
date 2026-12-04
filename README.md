@@ -24,7 +24,7 @@
 ## Requirements
 
 - **JDK 21** (e.g., Eclipse Temurin 21)
-- **Android SDK** (`compileSdk 36`, `targetSdk 35`, `minSdk 26`)
+- **Android SDK** (`compileSdk 36`, `targetSdk 36`, `minSdk 26`)
 
 Set `JAVA_HOME` to your JDK 21 installation and `ANDROID_HOME` / `ANDROID_SDK_ROOT` to your Android SDK location (or define `sdk.dir` in `local.properties`).
 

@@ -56,6 +56,7 @@ import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
+import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.VideoPlayerCard
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +71,9 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
+        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
+    }
     val repository = remember { StickerPackRepository(context, db) }
     val packs by repository.packs.collectAsState(initial = emptyList())
     var pack by remember { mutableStateOf<StickerPackEntity?>(null) }
@@ -250,14 +254,16 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                     Text(stringResource(R.string.share))
                                 }
                                 TextButton(onClick = {
-                                    scope.launch {
-                                        runCatching {
-                                            withContext(Dispatchers.IO) {
-                                                MediaStoreSaver.save(context, made.sticker, SavedMediaKind.IMAGE, "sticker_maker", width = made.width, height = made.height)
-                                            }
-                                            (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
-                                            snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
-                                        }.onFailure { message = it.message }
+                                    runWithStorageSavePermission {
+                                        scope.launch {
+                                            runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    MediaStoreSaver.save(context, made.sticker, SavedMediaKind.IMAGE, "sticker_maker", width = made.width, height = made.height)
+                                                }
+                                                (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                                snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
+                                            }.onFailure { message = it.message }
+                                        }
                                     }
                                 }) { Text(stringResource(R.string.save)) }
                             }

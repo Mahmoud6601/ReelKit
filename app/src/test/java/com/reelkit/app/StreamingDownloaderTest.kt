@@ -34,4 +34,11 @@ class StreamingDownloaderTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test fun hasSpaceForDownloadEnforcesReserveHeadroom() {
+        assertFalse(StreamingDownloader.hasSpaceForDownload(usableBytes = 20L * 1024 * 1024, expectedBytes = 15L * 1024 * 1024))
+        assertTrue(StreamingDownloader.hasSpaceForDownload(usableBytes = 25L * 1024 * 1024, expectedBytes = 15L * 1024 * 1024))
+        assertFalse(StreamingDownloader.hasSpaceForDownload(usableBytes = 20L * 1024 * 1024, expectedBytes = 0L))
+        assertTrue(StreamingDownloader.hasSpaceForDownload(usableBytes = 40L * 1024 * 1024, expectedBytes = 0L))
+    }
 }

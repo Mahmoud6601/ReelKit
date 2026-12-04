@@ -57,7 +57,12 @@ class StreamingDownloader {
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
         .build()
 
-    fun download(url: String, output: File): Flow<DownloadProgress> = flow {
+    fun download(
+        url: String,
+        output: File,
+        referer: String? = null,
+        cookies: String? = null,
+    ): Flow<DownloadProgress> = flow {
         when (PlatformPolicyGuard.check(url)) {
             LinkCheckResult.BlockedYouTube -> throw SecurityException("YouTube links are blocked by policy")
             LinkCheckResult.Invalid -> throw SecurityException("Unsafe or unsupported URL")
@@ -67,10 +72,12 @@ class StreamingDownloader {
         val partFile = File(output.parentFile, "${output.name}.part")
         partFile.delete()
         try {
-            val request = Request.Builder()
+            val requestBuilder = Request.Builder()
                 .url(url)
                 .header("User-Agent", "Mozilla/5.0 (Android 14) AppleWebKit/537.36 Chrome/123 Mobile Safari/537.36")
-                .build()
+            if (!referer.isNullOrBlank()) requestBuilder.header("Referer", referer)
+            if (!cookies.isNullOrBlank()) requestBuilder.header("Cookie", cookies)
+            val request = requestBuilder.build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
                 val contentType = response.header("Content-Type")?.lowercase().orEmpty()
@@ -80,7 +87,12 @@ class StreamingDownloader {
                 val body = response.body ?: error("Empty response")
                 val total = body.contentLength().coerceAtLeast(0L)
                 if (total > MAX_DOWNLOAD_BYTES) error("File exceeds 500 MB limit")
+                val initialUsable = output.parentFile?.usableSpace ?: Long.MAX_VALUE
+                if (!hasSpaceForDownload(initialUsable, total)) {
+                    throw java.io.IOException("Not enough storage space")
+                }
                 var done = 0L
+                var lastSpaceCheck = 0L
                 val headerBuf = ByteArray(256)
                 var headerLen = 0
                 var magicVerified = false
@@ -93,6 +105,13 @@ class StreamingDownloader {
                             if (count < 0) break
                             done += count
                             if (done > MAX_DOWNLOAD_BYTES) error("Download exceeded 500 MB limit")
+                            if (done - lastSpaceCheck >= 4L * 1024 * 1024) {
+                                lastSpaceCheck = done
+                                val usableNow = output.parentFile?.usableSpace ?: Long.MAX_VALUE
+                                if (usableNow < MIN_RESERVE_BYTES) {
+                                    throw java.io.IOException("Not enough storage space")
+                                }
+                            }
                             if (headerLen < headerBuf.size) {
                                 val take = minOf(count, headerBuf.size - headerLen)
                                 System.arraycopy(buffer, 0, headerBuf, headerLen, take)
@@ -124,6 +143,12 @@ class StreamingDownloader {
 
     companion object {
         private const val MAX_DOWNLOAD_BYTES = 500L * 1024 * 1024
+        private const val MIN_RESERVE_BYTES = 8L * 1024 * 1024
+        private const val UNKNOWN_SIZE_MIN_BYTES = 32L * 1024 * 1024
+
+        internal fun hasSpaceForDownload(usableBytes: Long, expectedBytes: Long): Boolean =
+            if (expectedBytes > 0L) usableBytes >= expectedBytes + MIN_RESERVE_BYTES
+            else usableBytes >= UNKNOWN_SIZE_MIN_BYTES
 
         internal fun replaceAtomically(partFile: File, output: File) {
             if (partFile.renameTo(output)) return

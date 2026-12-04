@@ -1,6 +1,7 @@
 package com.reelkit.app.data.prefs
 
 import android.content.Context
+import android.util.Log
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -42,6 +43,9 @@ data class UserPreferences(
     val vaultQ3Salt: String? = null,
     val vaultCorrupted: Boolean = false,
     val vaultAuthKeyInvalidated: Boolean = false,
+    val vaultRecoveryFailedAttempts: Int = 0,
+    val vaultRecoveryLockoutUntilMs: Long = 0,
+    val vaultRecoveryLockoutStreak: Int = 0,
     val whatsappTreeUri: String? = null,
     val whatsappBusinessTreeUri: String? = null,
     val customStatusTreeUri: String? = null,
@@ -119,6 +123,9 @@ class UserPreferencesRepository(private val context: Context) {
             vaultQ3Salt = decryptedMap[Keys.q3Salt],
             vaultCorrupted = anyDecryptFailed || halfPin || halfRecovery,
             vaultAuthKeyInvalidated = prefs[Keys.authKeyInvalidated] ?: false,
+            vaultRecoveryFailedAttempts = prefs[Keys.recoveryFailedAttempts] ?: 0,
+            vaultRecoveryLockoutUntilMs = prefs[Keys.recoveryLockout] ?: 0,
+            vaultRecoveryLockoutStreak = prefs[Keys.recoveryLockoutStreak] ?: 0,
             whatsappTreeUri = prefs[Keys.whatsappTree],
             whatsappBusinessTreeUri = prefs[Keys.businessTree],
             customStatusTreeUri = prefs[Keys.customTree],
@@ -194,7 +201,17 @@ class UserPreferencesRepository(private val context: Context) {
         it.remove(Keys.q2Hash); it.remove(Keys.q2Salt)
         it.remove(Keys.q3Hash); it.remove(Keys.q3Salt)
         it.remove(Keys.authKeyInvalidated)
+        it.remove(Keys.recoveryFailedAttempts)
+        it.remove(Keys.recoveryLockout)
+        it.remove(Keys.recoveryLockoutStreak)
     }
+
+    suspend fun setVaultRecoveryAttempts(attempts: Int, lockoutUntilMs: Long, lockoutStreak: Int = 0) =
+        context.userPreferencesDataStore.edit {
+            it[Keys.recoveryFailedAttempts] = attempts
+            it[Keys.recoveryLockout] = lockoutUntilMs
+            it[Keys.recoveryLockoutStreak] = lockoutStreak
+        }
 
     suspend fun setWhatsAppTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.whatsappTree) else it[Keys.whatsappTree] = uri }
     suspend fun setWhatsAppBusinessTree(uri: String?) = context.userPreferencesDataStore.edit { if (uri == null) it.remove(Keys.businessTree) else it[Keys.businessTree] = uri }
@@ -218,6 +235,9 @@ class UserPreferencesRepository(private val context: Context) {
         val q3Hash = stringPreferencesKey("vault_q3_hash")
         val q3Salt = stringPreferencesKey("vault_q3_salt")
         val authKeyInvalidated = booleanPreferencesKey("vault_auth_key_invalidated")
+        val recoveryFailedAttempts = intPreferencesKey("vault_recovery_failed_attempts")
+        val recoveryLockout = longPreferencesKey("vault_recovery_lockout_until_ms")
+        val recoveryLockoutStreak = intPreferencesKey("vault_recovery_lockout_streak")
         val whatsappTree = stringPreferencesKey("whatsapp_tree_uri")
         val businessTree = stringPreferencesKey("whatsapp_business_tree_uri")
         val customTree = stringPreferencesKey("custom_status_tree_uri")
@@ -230,6 +250,8 @@ class UserPreferencesRepository(private val context: Context) {
             runBlocking {
                 context.userPreferencesDataStore.data.first()[Keys.authKeyInvalidated] == true
             }
+        }.onFailure { t ->
+            runCatching { Log.w("UserPrefs", "Failed reading vault auth key invalidation marker", t) }
         }.getOrDefault(false)
 
         fun markVaultAuthKeyInvalidatedBlocking(context: Context) {
@@ -237,6 +259,8 @@ class UserPreferencesRepository(private val context: Context) {
                 runBlocking {
                     context.userPreferencesDataStore.edit { it[Keys.authKeyInvalidated] = true }
                 }
+            }.onFailure { t ->
+                runCatching { Log.w("UserPrefs", "Failed persisting vault auth key invalidation marker", t) }
             }
         }
     }

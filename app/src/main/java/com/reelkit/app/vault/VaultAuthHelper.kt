@@ -8,7 +8,9 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.reelkit.app.R
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 /**
@@ -26,35 +28,37 @@ suspend fun <T> runWithVaultAuth(
     } catch (_: UserNotAuthenticatedException) {
         val hostActivity = context as? FragmentActivity
             ?: throw IllegalStateException(context.getString(R.string.vault_auth_required))
-        val authed = suspendCancellableCoroutine { cont ->
-            onBiometricStateChanged?.invoke(true)
-            val prompt = BiometricPrompt(
-                hostActivity,
-                ContextCompat.getMainExecutor(context),
-                object : BiometricPrompt.AuthenticationCallback() {
-                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        onBiometricStateChanged?.invoke(false)
-                        if (cont.isActive) cont.resume(true)
-                    }
+        val authed = withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine { cont ->
+                onBiometricStateChanged?.invoke(true)
+                val prompt = BiometricPrompt(
+                    hostActivity,
+                    ContextCompat.getMainExecutor(context),
+                    object : BiometricPrompt.AuthenticationCallback() {
+                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                            onBiometricStateChanged?.invoke(false)
+                            if (cont.isActive) cont.resume(true)
+                        }
 
-                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        onBiometricStateChanged?.invoke(false)
-                        if (cont.isActive) cont.resume(false)
-                    }
-                },
-            )
-            val infoBuilder = BiometricPrompt.PromptInfo.Builder()
-                .setTitle(context.getString(R.string.vault))
-                .setSubtitle(context.getString(R.string.vault_auth_required))
-            if (Build.VERSION.SDK_INT >= 30) {
-                infoBuilder.setAllowedAuthenticators(
-                    BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                            onBiometricStateChanged?.invoke(false)
+                            if (cont.isActive) cont.resume(false)
+                        }
+                    },
                 )
-            } else {
-                @Suppress("DEPRECATION")
-                infoBuilder.setDeviceCredentialAllowed(true)
+                val infoBuilder = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(context.getString(R.string.vault))
+                    .setSubtitle(context.getString(R.string.vault_auth_required))
+                if (Build.VERSION.SDK_INT >= 30) {
+                    infoBuilder.setAllowedAuthenticators(
+                        BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                } else {
+                    @Suppress("DEPRECATION")
+                    infoBuilder.setDeviceCredentialAllowed(true)
+                }
+                prompt.authenticate(infoBuilder.build())
             }
-            prompt.authenticate(infoBuilder.build())
         }
         if (!authed) throw IllegalStateException(context.getString(R.string.vault_auth_required))
         try {

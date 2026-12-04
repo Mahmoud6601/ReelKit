@@ -51,6 +51,7 @@ import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
+import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.tools.Media3Export
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioCard
@@ -88,6 +89,9 @@ fun LinkSaverScreen(
     val prefs by container.preferences.preferences.collectAsStateWithLifecycle(initialValue = null as UserPreferences?)
     val accepted = prefs?.disclaimerAccepted
     val collections by container.database.collectionDao().observeAll().collectAsStateWithLifecycle(emptyList())
+    val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
+        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
+    }
 
     LaunchedEffect(initialUrl) {
         initialUrl?.let {
@@ -103,7 +107,7 @@ fun LinkSaverScreen(
         }
     }
 
-    fun checkAndFetch(candidate: String) {
+    fun checkAndFetch(candidate: String, referer: String? = null, cookies: String? = null) {
         when (val check = PlatformPolicyGuard.check(candidate)) {
             LinkCheckResult.BlockedYouTube -> {
                 blocked = true
@@ -134,13 +138,14 @@ fun LinkSaverScreen(
                             .let { if (it in setOf("mp4", "webm", "m4a", "mov")) it else "mp4" }
                         val downloadDir = File(context.cacheDir, "downloads").apply { mkdirs() }
                         val rawVideo = File(downloadDir, "reelkit_${System.currentTimeMillis()}.$ext")
-                        StreamingDownloader().download(mediaUrl, rawVideo).collect { progress = it }
+                        val requestReferer = referer ?: check.url
+                        StreamingDownloader().download(mediaUrl, rawVideo, referer = requestReferer, cookies = cookies).collect { progress = it }
 
                         val finalFile = if (extracted.audioUrl != null) {
                             val tempAudio = File(downloadDir, "reelkit_audio_${System.currentTimeMillis()}.mp4")
                             val muxed = File(downloadDir, "reelkit_muxed_${System.currentTimeMillis()}.mp4")
                             runCatching {
-                                StreamingDownloader().download(extracted.audioUrl, tempAudio).collect { }
+                                StreamingDownloader().download(extracted.audioUrl, tempAudio, referer = requestReferer, cookies = cookies).collect { }
                                 val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(rawVideo)) }
                                 val durMs = (validation as? MediaValidationResult.Valid)?.info?.durationMs ?: 60_000L
                                 Media3Export.replaceAudio(context, Uri.fromFile(rawVideo), Uri.fromFile(tempAudio), durMs, muxed)
@@ -161,7 +166,13 @@ fun LinkSaverScreen(
                         blocked = true
                         error = context.getString(R.string.youtube_policy_message)
                     } catch (t: Throwable) {
-                        if (t !is CancellationException) error = t.message ?: context.getString(R.string.download_failed)
+                        if (t !is CancellationException) {
+                            error = if (t.message == "Not enough storage space") {
+                                context.getString(R.string.not_enough_storage_space)
+                            } else {
+                                t.message ?: context.getString(R.string.download_failed)
+                            }
+                        }
                     } finally {
                         busy = false
                     }
@@ -214,21 +225,23 @@ fun LinkSaverScreen(
                     VideoPlayerCard(Uri.fromFile(file))
                     Button(
                         onClick = {
-                            scope.launch {
-                                runCatching {
-                                    withContext(Dispatchers.IO) {
-                                        val kind = if (file.extension == "m4a") SavedMediaKind.AUDIO else SavedMediaKind.VIDEO
-                                        val meta = MediaValidator.inspect(context, Uri.fromFile(file)) as? MediaValidationResult.Valid
-                                        MediaStoreSaver.save(
-                                            context, file, kind, "public_link",
-                                            durationMs = meta?.info?.durationMs,
-                                            width = meta?.info?.width,
-                                            height = meta?.info?.height,
-                                        )
-                                    }
-                                    (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
-                                    snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
-                                }.onFailure { error = it.message }
+                            runWithStorageSavePermission {
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            val kind = if (file.extension == "m4a") SavedMediaKind.AUDIO else SavedMediaKind.VIDEO
+                                            val meta = MediaValidator.inspect(context, Uri.fromFile(file)) as? MediaValidationResult.Valid
+                                            MediaStoreSaver.save(
+                                                context, file, kind, "public_link",
+                                                durationMs = meta?.info?.durationMs,
+                                                width = meta?.info?.width,
+                                                height = meta?.info?.height,
+                                            )
+                                        }
+                                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                        snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
+                                    }.onFailure { error = it.message }
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -382,7 +395,10 @@ fun LinkSaverScreen(
     fallbackUrl?.let { target ->
         WebViewSnifferDialog(
             url = target,
-            onCaptured = { mediaUrl -> fallbackUrl = null; checkAndFetch(mediaUrl) },
+            onCaptured = { captured ->
+                fallbackUrl = null
+                checkAndFetch(captured.url, referer = captured.referer, cookies = captured.cookies)
+            },
             onBlockedYouTube = {
                 fallbackUrl = null
                 blocked = true

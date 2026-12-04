@@ -35,4 +35,14 @@ class LinkExtractorParserTest {
             listOf("", "<html>login required</html>", "{}", """{"contentUrl":"javascript:alert(1)"}""").forEach { assertNull(parse(it)) }
         }
     }
+    @Test fun redditJsonUrlPreservesQueryParamsAndFragments() {
+        assertEquals(
+            "https://www.reddit.com/r/videos/comments/abc/post.json?utm_source=share#top",
+            Parser.buildRedditJsonUrl("https://www.reddit.com/r/videos/comments/abc/post/?utm_source=share#top"),
+        )
+        assertEquals(
+            "https://www.reddit.com/r/videos/comments/abc/post.json?context=3",
+            Parser.buildRedditJsonUrl("https://www.reddit.com/r/videos/comments/abc/post.json?context=3"),
+        )
+    }
 }

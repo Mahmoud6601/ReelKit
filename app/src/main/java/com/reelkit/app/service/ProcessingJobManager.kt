@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 sealed interface ProcessingJobState {
     data object Idle : ProcessingJobState
@@ -24,6 +25,15 @@ sealed interface ProcessingJobState {
     data class Failed(val jobId: String, val errorMessage: String) : ProcessingJobState
     data object Cancelled : ProcessingJobState
 }
+
+data class JobArtifacts(
+    val jobId: String,
+    val sourceUri: String?,
+    val outputPaths: List<String>,
+    val kindName: String,
+    val segmentRangePairs: List<Pair<Long, Long>> = emptyList(),
+    val note: String? = null,
+)
 
 class ProcessingJobManager(
     context: Context?,
@@ -37,15 +47,40 @@ class ProcessingJobManager(
     val state: StateFlow<ProcessingJobState> = mutableState.asStateFlow()
     private val serviceIntent by lazy { Intent(requireNotNull(appContext), MediaProcessingService::class.java) }
     private val stateLock = Any()
+    private val completedArtifacts = ConcurrentHashMap<String, JobArtifacts>()
     @Volatile private var active: Job? = null
     @Volatile private var activeJobId: String? = null
+    @Volatile private var activeToolKey: String? = null
     @Volatile private var cleanup: (() -> Unit)? = null
 
-    fun start(title: String, cleanupPartial: (() -> Unit)? = null, work: suspend (update: (Float, String) -> Unit) -> String): String? {
+    fun activeJobIdForTool(toolKey: String): String? = synchronized(stateLock) {
+        if (active?.isActive == true && activeToolKey == toolKey) activeJobId else null
+    }
+
+    fun saveArtifacts(toolKey: String, artifacts: JobArtifacts) {
+        completedArtifacts[toolKey] = artifacts
+    }
+
+    fun getArtifacts(toolKey: String): JobArtifacts? = completedArtifacts[toolKey]
+
+    fun clearArtifacts(toolKey: String) {
+        completedArtifacts.remove(toolKey)
+    }
+
+    fun start(
+        title: String,
+        cleanupPartial: (() -> Unit)? = null,
+        toolKey: String? = null,
+        work: suspend (update: (Float, String) -> Unit) -> String,
+    ): String? {
         synchronized(stateLock) {
             if (active?.isActive == true) return null
             val id = UUID.randomUUID().toString()
             cleanup = cleanupPartial
+            // Publish Running state BEFORE starting the foreground service so onCreate/onStartCommand observers never see stale Idle/terminal state.
+            activeJobId = id
+            activeToolKey = toolKey
+            mutableState.value = ProcessingJobState.Running(id, title, 0f, "")
             try {
                 if (startServiceAction != null && appContext != null) {
                     startServiceAction.invoke(appContext, title)
@@ -64,11 +99,10 @@ class ProcessingJobManager(
                 runCatching { cleanup?.invoke() }
                 cleanup = null
                 activeJobId = null
+                activeToolKey = null
                 mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Foreground service failed to start")
                 return null
             }
-            activeJobId = id
-            mutableState.value = ProcessingJobState.Running(id, title, 0f, "")
             active = scope.launch {
                 try {
                     val result = work { progress, step ->
@@ -83,6 +117,7 @@ class ProcessingJobManager(
                         if (activeJobId == id && mutableState.value is ProcessingJobState.Running) {
                             mutableState.value = ProcessingJobState.Completed(id, result)
                             activeJobId = null
+                            activeToolKey = null
                         }
                     }
                 } catch (c: CancellationException) {
@@ -91,6 +126,7 @@ class ProcessingJobManager(
                         if (activeJobId == id) {
                             mutableState.value = ProcessingJobState.Cancelled
                             activeJobId = null
+                            activeToolKey = null
                         }
                     }
                     throw c
@@ -100,6 +136,7 @@ class ProcessingJobManager(
                         if (activeJobId == id && mutableState.value is ProcessingJobState.Running) {
                             mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Processing failed")
                             activeJobId = null
+                            activeToolKey = null
                         }
                     }
                 } finally {
@@ -124,6 +161,7 @@ class ProcessingJobManager(
             if (active === jobToCancel) {
                 active = null
                 activeJobId = null
+                activeToolKey = null
             }
         }
     }

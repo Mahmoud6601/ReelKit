@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
+import com.reelkit.app.R
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -122,16 +123,17 @@ object AudioTranscoder {
                             val format = pcmFormat ?: error("Decoder did not expose PCM output format")
                             val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                             val sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                            if (!Jump3rPcmEncoder.isSupportedFormat(sampleRate, channels)) {
+                            if (channels < 1 || sampleRate !in Jump3rPcmEncoder.SUPPORTED_SAMPLE_RATES) {
                                 throw UnsupportedMp3FormatException(
-                                    "MP3 encoding requires mono/stereo and a standard sample rate (got ${channels}ch @ ${sampleRate}Hz). Export as M4A instead.",
+                                    context.getString(R.string.mp3_unsupported_format, channels, sampleRate),
                                 )
                             }
+                            val targetChannels = minOf(channels, 2)
                             val pcmEncoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
                                 format.getInteger(MediaFormat.KEY_PCM_ENCODING)
                             } else AndroidAudioFormat.ENCODING_PCM_16BIT
                             if (encoder == null) {
-                                encoder = Jump3rPcmEncoder(sampleRate, channels)
+                                encoder = Jump3rPcmEncoder(sampleRate, targetChannels)
                                 encodedSampleRate = sampleRate
                                 encodedChannels = channels
                             }
@@ -159,8 +161,14 @@ object AudioTranscoder {
                                 val byteOffset = firstFrame * bytesPerFrame
                                 val byteCount = (pastLastFrame - firstFrame) * bytesPerFrame
                                 if (byteCount > 0) {
-                                    encoder.writePcm16(pcm16, byteOffset, byteCount, fileOutput)
-                                    encodedPcmBytes += byteCount
+                                    if (channels > 2) {
+                                        val downmixed = downmixToStereo(pcm16.copyOfRange(byteOffset, byteOffset + byteCount), channels)
+                                        encoder.writePcm16(downmixed, 0, downmixed.size, fileOutput)
+                                        encodedPcmBytes += downmixed.size
+                                    } else {
+                                        encoder.writePcm16(pcm16, byteOffset, byteCount, fileOutput)
+                                        encodedPcmBytes += byteCount
+                                    }
                                 }
                             }
                             outputEnded = bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -182,6 +190,47 @@ object AudioTranscoder {
             extractor.release()
             encoder?.close()
         }
+    }
+
+    internal fun downmixToStereo(pcm16: ByteArray, channels: Int): ByteArray {
+        if (channels <= 2) return pcm16
+        val bytesPerFrame = channels * 2
+        require(pcm16.size % bytesPerFrame == 0) { "Incomplete PCM frame" }
+        val frames = pcm16.size / bytesPerFrame
+        val inputShorts = ByteBuffer.wrap(pcm16).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val output = ByteArray(frames * 4)
+        val outShorts = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val frameSamples = ShortArray(channels)
+        for (f in 0 until frames) {
+            for (c in 0 until channels) {
+                frameSamples[c] = inputShorts.get()
+            }
+            val (left, right) = if (channels == 6) {
+                // ITU-R BS.775 5.1 layout: FL(0), FR(1), FC(2), LFE(3), BL(4), BR(5)
+                val fc = frameSamples[2] * 0.7071
+                val lVal = (frameSamples[0] + fc + frameSamples[4] * 0.7071) / 1.8
+                val rVal = (frameSamples[1] + fc + frameSamples[5] * 0.7071) / 1.8
+                lVal to rVal
+            } else {
+                var lSum = 0.0
+                var lCount = 0
+                var rSum = 0.0
+                var rCount = 0
+                for (c in 0 until channels) {
+                    if (c % 2 == 0) {
+                        lSum += frameSamples[c]
+                        lCount++
+                    } else {
+                        rSum += frameSamples[c]
+                        rCount++
+                    }
+                }
+                (lSum / maxOf(lCount, 1)) to (rSum / maxOf(rCount, 1))
+            }
+            outShorts.put(left.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+            outShorts.put(right.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort())
+        }
+        return output
     }
 
     private fun floatPcmTo16Bit(input: ByteArray): ByteArray {

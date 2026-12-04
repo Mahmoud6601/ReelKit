@@ -7,6 +7,7 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
@@ -68,6 +69,8 @@ private object SnifferHeadProbe {
     }
 }
 
+data class CapturedMedia(val url: String, val referer: String? = null, val cookies: String? = null)
+
 object SnifferCandidatePicker {
     private val adMarkers = listOf(
         "/ads/",
@@ -83,7 +86,12 @@ object SnifferCandidatePicker {
         "metrics",
     )
 
-    data class MediaCandidate(val url: String, val contentType: String? = null, val contentLength: Long? = null)
+    data class MediaCandidate(
+        val url: String,
+        val contentType: String? = null,
+        val contentLength: Long? = null,
+        val referer: String? = null,
+    )
 
     fun isAdOrTrackerUrl(url: String): Boolean {
         val lower = url.lowercase(Locale.ROOT)
@@ -93,33 +101,38 @@ object SnifferCandidatePicker {
     fun isMediaCandidate(url: String, contentType: String? = null): Boolean {
         if (isAdOrTrackerUrl(url)) return false
         val pathExt = url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase(Locale.ROOT)
-        if (pathExt in setOf("mp4", "webm", "m4a", "mov", "m3u8")) return true
         val mime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        // Reject HLS manifests because StreamingDownloader expects direct progressive containers.
+        if (pathExt == "m3u8" || mime == "application/vnd.apple.mpegurl" || mime == "application/x-mpegurl") {
+            return false
+        }
+        if (pathExt in setOf("mp4", "webm", "m4a", "mov")) return true
         return mime.startsWith("video/") || mime.startsWith("audio/")
     }
 
-    fun pickBest(candidates: List<MediaCandidate>): String? {
+    fun pickBestCandidate(candidates: List<MediaCandidate>): MediaCandidate? {
         val clean = candidates.filterNot { isAdOrTrackerUrl(it.url) }
         if (clean.isEmpty()) return null
         val largest = clean.filter { (it.contentLength ?: 0L) > 0L }.maxByOrNull { it.contentLength ?: 0L }
-        if (largest != null) return largest.url
+        if (largest != null) return largest
         return clean.maxByOrNull { c ->
             val ext = c.url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase(Locale.ROOT)
             val mime = c.contentType?.lowercase(Locale.ROOT).orEmpty()
             when {
-                ext in setOf("mp4", "webm", "mov") || mime.startsWith("video/") -> 3
-                ext == "m3u8" -> 2
+                ext in setOf("mp4", "webm", "mov") || mime.startsWith("video/") -> 2
                 else -> 1
             }
-        }?.url
+        }
     }
+
+    fun pickBest(candidates: List<MediaCandidate>): String? = pickBestCandidate(candidates)?.url
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebViewSnifferDialog(
     url: String,
-    onCaptured: (String) -> Unit,
+    onCaptured: (CapturedMedia) -> Unit,
     onBlockedYouTube: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
@@ -141,8 +154,11 @@ fun WebViewSnifferDialog(
 
     fun commitBestCandidate() {
         if (!captured.compareAndSet(false, true)) return
-        val best = synchronized(candidates) { SnifferCandidatePicker.pickBest(candidates.toList()) }
-        if (best != null) onCaptured(best)
+        val best = synchronized(candidates) { SnifferCandidatePicker.pickBestCandidate(candidates.toList()) }
+        if (best != null) {
+            val cookies = runCatching { CookieManager.getInstance().getCookie(best.url) }.getOrNull()
+            onCaptured(CapturedMedia(best.url, best.referer ?: url, cookies))
+        }
     }
 
     DisposableEffect(url) {
@@ -167,6 +183,7 @@ fun WebViewSnifferDialog(
                 factory = {
                     WebView(context).apply {
                         settings.javaScriptEnabled = true
+                        settings.domStorageEnabled = true
                         settings.allowFileAccess = false
                         settings.allowContentAccess = false
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -233,10 +250,11 @@ fun WebViewSnifferDialog(
                                     return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                 }
                                 val accept = request?.requestHeaders?.get("Accept")
+                                val referer = request?.requestHeaders?.get("Referer") ?: url
                                 if (!captured.get() && SnifferCandidatePicker.isMediaCandidate(candidate, accept)) {
                                     val shouldProbe = synchronized(candidates) {
                                         if (candidates.none { it.url == candidate }) {
-                                            candidates.add(SnifferCandidatePicker.MediaCandidate(candidate, accept))
+                                            candidates.add(SnifferCandidatePicker.MediaCandidate(candidate, accept, referer = referer))
                                             true
                                         } else false
                                     }
@@ -278,6 +296,7 @@ fun WebViewSnifferDialog(
                     webView.loadUrl("about:blank")
                     webView.clearHistory()
                     webView.clearCache(true)
+                    WebStorage.getInstance().deleteAllData()
                     CookieManager.getInstance().removeAllCookies(null)
                     webView.destroy()
                 },

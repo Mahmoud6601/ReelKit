@@ -293,7 +293,7 @@
     <string name="vault_change_pin">تغيير الرمز</string>
     <string name="vault_update_recovery">تحديث أسئلة الأمان</string>
     <string name="vault_recovery_saved">تم تحديث أسئلة الأمان</string>
-    <string name="already_under_whatsapp_limit">الحجم أقل من 15 م.ب بالفعل؛ جارٍ تحسين التوافق.</string>
+    <string name="already_under_whatsapp_limit">الحجم أقل من 15 م.ب بالفعل.</string>
     <string name="job_already_running">توجد عملية معالجة أخرى قيد التشغيل حاليًا.</string>
     <string name="delete_collection_confirm">حذف هذه المجموعة وإلغاء ربط عناصرها؟</string>
     <string name="sticker_spec_ok">جاهز لواتساب (512 × 512 · ≤500 كيلوبايت)</string>
@@ -312,4 +312,9 @@
     <string name="player_error">تعذر تشغيل ملف الوسائط هذا.</string>
     <string name="collection_options">خيارات المجموعة</string>
     <string name="vault_key_invalidated">تم تغيير قفل شاشة الجهاز أو إزالته مما أبطل مفتاح الخزنة المرتبط بالمصادقة نهائيًا. أعد ضبط الخزنة للبدء من جديد.</string>
+    <string name="storage_permission_required">يلزم منح إذن التخزين لحفظ الوسائط على هذا الإصدار من أندرويد.</string>
+    <string name="fast_split_fallback_note">القص السريع غير متوافق مع هذا الفيديو؛ تمت إعادة الترميز بدقة تلقائياً.</string>
+    <string name="mp3_unsupported_format">ترميز MP3 يتطلب معدل عيّنات قياسياً (الموجود %1$d قناة عند %2$d هرتز). صدّر بصيغة M4A بدلاً من ذلك.</string>
+    <string name="whatsapp_copy_kept">الفيديو متوافق مع واتساب وأقل من 15 م.ب بالفعل؛ تم الحفاظ على الجودة الأصلية.</string>
+    <string name="not_enough_storage_space">لا توجد مساحة تخزين كافية لإكمال هذا التنزيل.</string>
 </resources>

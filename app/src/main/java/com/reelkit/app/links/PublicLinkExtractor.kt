@@ -87,11 +87,22 @@ object PublicLinkExtractor {
         }
     }
 
+    internal fun buildRedditJsonUrl(url: String): String {
+        val hashIdx = url.indexOf('#')
+        val fragment = if (hashIdx >= 0) url.substring(hashIdx) else ""
+        val withoutHash = if (hashIdx >= 0) url.substring(0, hashIdx) else url
+        val qIdx = withoutHash.indexOf('?')
+        val query = if (qIdx >= 0) withoutHash.substring(qIdx) else ""
+        val base = (if (qIdx >= 0) withoutHash.substring(0, qIdx) else withoutHash).trimEnd('/')
+        val jsonBase = if (base.endsWith(".json", ignoreCase = true)) base else "$base.json"
+        return jsonBase + query + fragment
+    }
+
     suspend fun extract(url: String, platform: LinkPlatform): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         runCatching {
             if (PlatformPolicyGuard.isBlockedUrl(url)) throw SecurityException("YouTube links are blocked by policy")
             if (platform == LinkPlatform.DIRECT_MEDIA) return@runCatching ExtractedMedia(url, platform)
-            val page = if (platform == LinkPlatform.REDDIT && !url.endsWith(".json")) url.trimEnd('/') + ".json" else url
+            val page = if (platform == LinkPlatform.REDDIT) buildRedditJsonUrl(url) else url
             val tweetId = if (platform == LinkPlatform.X_TWITTER) Regex("/(?:status|statuses)/(\\d+)").find(url)?.groupValues?.get(1) else null
             val targets = listOfNotNull(tweetId?.let { "https://cdn.syndication.twimg.com/tweet-result?id=$it&lang=en" }, page)
             var media: String? = null

@@ -35,6 +35,11 @@ class ReelKitApplication : Application() {
             }
             val outputCutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
             runCatching {
+                File(cacheDir, "shared_intake").listFiles()?.forEach { f ->
+                    if (f.lastModified() < outputCutoff) f.deleteRecursively()
+                }
+            }
+            runCatching {
                 cacheDir.listFiles()?.forEach { f ->
                     val staleOutput = f.name.startsWith("reelkit_") ||
                         f.name.startsWith("voice_") ||

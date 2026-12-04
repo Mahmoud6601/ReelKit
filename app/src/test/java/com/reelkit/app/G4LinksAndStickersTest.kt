@@ -19,6 +19,8 @@ class G4LinksAndStickersTest {
         assertTrue(SnifferCandidatePicker.isAdOrTrackerUrl("https://cdn.example.org/ads/promo.mp4"))
         assertTrue(SnifferCandidatePicker.isAdOrTrackerUrl("https://stats.doubleclick.net/pixel.mp4"))
         assertFalse(SnifferCandidatePicker.isMediaCandidate("https://example.org/ads/clip.mp4", "video/mp4"))
+        assertFalse(SnifferCandidatePicker.isMediaCandidate("https://cdn.example.org/master.m3u8?token=1", "application/vnd.apple.mpegurl"))
+        assertTrue(SnifferCandidatePicker.isMediaCandidate("https://cdn.example.org/video.mp4?token=1", "video/mp4"))
 
         val chosenByLength = SnifferCandidatePicker.pickBest(
             listOf(

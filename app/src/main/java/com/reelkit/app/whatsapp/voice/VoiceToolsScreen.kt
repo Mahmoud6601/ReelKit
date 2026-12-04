@@ -52,6 +52,7 @@ import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
+import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioChoiceChip
 import com.reelkit.app.ui.components.StudioPrimaryButton
@@ -66,6 +67,9 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
+        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
+    }
     var tab by remember { mutableIntStateOf(0) }
     var input by remember { mutableStateOf(initialUri) }
     var selectedAudio by remember { mutableStateOf(listOf<Uri>()) }
@@ -259,23 +263,25 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = {
-                                scope.launch {
-                                    runCatching {
-                                        withContext(Dispatchers.IO) {
-                                            val meta = MediaValidator.inspect(context, Uri.fromFile(file)) as? MediaValidationResult.Valid
-                                            MediaStoreSaver.save(
-                                                context,
-                                                file,
-                                                if (isVideo) SavedMediaKind.VIDEO else SavedMediaKind.AUDIO,
-                                                "voice_tools",
-                                                durationMs = meta?.info?.durationMs,
-                                                width = meta?.info?.width,
-                                                height = meta?.info?.height,
-                                            )
-                                        }
-                                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
-                                        snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
-                                    }.onFailure { message = it.message }
+                                runWithStorageSavePermission {
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                val meta = MediaValidator.inspect(context, Uri.fromFile(file)) as? MediaValidationResult.Valid
+                                                MediaStoreSaver.save(
+                                                    context,
+                                                    file,
+                                                    if (isVideo) SavedMediaKind.VIDEO else SavedMediaKind.AUDIO,
+                                                    "voice_tools",
+                                                    durationMs = meta?.info?.durationMs,
+                                                    width = meta?.info?.width,
+                                                    height = meta?.info?.height,
+                                                )
+                                            }
+                                            (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                            snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
+                                        }.onFailure { message = it.message }
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),

@@ -1,5 +1,8 @@
 package com.reelkit.app
 
+import com.reelkit.app.data.db.MediaType
+import com.reelkit.app.ui.screens.cleanVaultRestoredName
+import com.reelkit.app.ui.screens.toolsForLibraryMediaType
 import com.reelkit.app.vault.VaultCrypto
 import com.reelkit.app.vault.VaultKeyInvalidatedException
 import java.io.ByteArrayInputStream
@@ -339,5 +342,38 @@ class VaultCryptoTest {
                 attemptDecrypt = { throw AEADBadTagException("wrong key") },
             )
         }
+    }
+
+    @Test fun cleanVaultRestoredNameStripsTimestampItemIdAndGuaranteesExt() {
+        assertEquals(
+            "clip.mp4",
+            cleanVaultRestoredName("1764880000000_42_clip.mp4", "restore_42", "mp4"),
+        )
+        assertEquals(
+            "my_photo.jpg",
+            cleanVaultRestoredName("1764880000000_my_photo.jpg", "restore_9", "jpg"),
+        )
+        assertEquals(
+            "voice_note.m4a",
+            cleanVaultRestoredName("1764880000000_7_voice_note", "restore_7", "m4a"),
+        )
+        assertEquals(
+            "restore_5.mp4",
+            cleanVaultRestoredName("1764880000000_", "restore_5", "mp4"),
+        )
+    }
+
+    @Test fun libraryToolsFilteredByMediaType() {
+        val audioRoutes = toolsForLibraryMediaType(MediaType.AUDIO).map { it.first }
+        assertTrue("tool/voice-tools" in audioRoutes)
+        assertTrue("tool/audio-extractor" in audioRoutes)
+        assertFalse("tool/status-splitter" in audioRoutes)
+
+        val imageRoutes = toolsForLibraryMediaType(MediaType.IMAGE).map { it.first }
+        assertEquals(listOf("tool/sticker-maker"), imageRoutes)
+
+        val videoRoutes = toolsForLibraryMediaType(MediaType.VIDEO).map { it.first }
+        assertTrue("tool/status-splitter" in videoRoutes)
+        assertTrue("tool/video-compressor" in videoRoutes)
     }
 }

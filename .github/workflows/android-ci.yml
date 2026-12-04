@@ -40,6 +40,9 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon --console=plain
 
+      - name: Build Minified Release APK (R8 check)
+        run: ./gradlew assembleRelease --no-daemon --console=plain
+
       - name: Upload Lint report
         if: always()
         uses: actions/upload-artifact@v4

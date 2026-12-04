@@ -59,6 +59,7 @@ import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
+import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.VideoPlayerCard
 import com.reelkit.app.ui.components.rememberVideoImageLoader
@@ -72,6 +73,9 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
+        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
+    }
     var source by remember { mutableStateOf(StatusSource.WHATSAPP) }
     var videoTab by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf<StatusListing>(StatusListing.PermissionRequired) }
@@ -199,29 +203,31 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                 }
                 Button(
                     onClick = {
-                        scope.launch {
-                            runCatching {
-                                withContext(Dispatchers.IO) {
-                                    val temp = copyUri(context, uri)
-                                    try {
-                                        val meta = if (videoTab) MediaValidator.inspect(context, Uri.fromFile(temp)) as? MediaValidationResult.Valid else null
-                                        MediaStoreSaver.save(
-                                            context,
-                                            temp,
-                                            if (videoTab) SavedMediaKind.VIDEO else SavedMediaKind.IMAGE,
-                                            "status_saver",
-                                            durationMs = meta?.info?.durationMs,
-                                            width = meta?.info?.width,
-                                            height = meta?.info?.height,
-                                        )
-                                    } finally {
-                                        temp.delete()
+                        runWithStorageSavePermission {
+                            scope.launch {
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        val temp = copyUri(context, uri)
+                                        try {
+                                            val meta = if (videoTab) MediaValidator.inspect(context, Uri.fromFile(temp)) as? MediaValidationResult.Valid else null
+                                            MediaStoreSaver.save(
+                                                context,
+                                                temp,
+                                                if (videoTab) SavedMediaKind.VIDEO else SavedMediaKind.IMAGE,
+                                                "status_saver",
+                                                durationMs = meta?.info?.durationMs,
+                                                width = meta?.info?.width,
+                                                height = meta?.info?.height,
+                                            )
+                                        } finally {
+                                            temp.delete()
+                                        }
                                     }
-                                }
-                                selected = null
-                                (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
-                                snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
-                            }.onFailure { error = it.message }
+                                    selected = null
+                                    (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                    snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
+                                }.onFailure { error = it.message }
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),

@@ -168,7 +168,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
     var tag by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteOriginal by remember { mutableStateOf<Uri?>(null) }
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { deleteOriginal = null }
-    var selected by remember { mutableStateOf<MediaItemEntity?>(null) }
+    var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
     var collectionDialog by remember { mutableStateOf(false) }
     var editTarget by remember { mutableStateOf<CollectionEntity?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -179,6 +179,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
 
     val uiState by vm.uiState.collectAsStateWithLifecycle()
     val items = uiState.items
+    val selected = items.firstOrNull { it.id == selectedId }
     val collections by container.database.collectionDao().observeAll().collectAsStateWithLifecycle(emptyList())
     val tags by container.database.tagDao().observeAll().collectAsStateWithLifecycle(emptyList())
 
@@ -242,7 +243,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
             } else {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(items, key = { it.id }) { item ->
-                        Card(Modifier.fillMaxWidth().clickable { selected = item }) {
+                        Card(Modifier.fillMaxWidth().clickable { selectedId = item.id }) {
                             Row(
                                 Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -279,9 +280,11 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                         val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
                         deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
                     } else {
-                        runCatching {
-                            if (uri.scheme == "file") uri.path?.let(::File)?.delete()
-                            else context.contentResolver.delete(uri, null, null)
+                        scope.launch(Dispatchers.IO) {
+                            runCatching {
+                                if (uri.scheme == "file") uri.path?.let(::File)?.delete()
+                                else context.contentResolver.delete(uri, null, null)
+                            }
                         }
                         deleteOriginal = null
                     }
@@ -334,13 +337,15 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
         var rename by remember(item.id) { mutableStateOf(item.title) }
         var tagText by remember(item.id) { mutableStateOf("") }
         var confirmDelete by remember(item.id) { mutableStateOf(false) }
-        ModalBottomSheet(onDismissRequest = { selected = null }) {
+        var sheetError by remember(item.id) { mutableStateOf<String?>(null) }
+        ModalBottomSheet(onDismissRequest = { selectedId = null }) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (item.mediaType == MediaType.VIDEO || item.mediaType == MediaType.AUDIO) {
                     VideoPlayerCard(item.uriString.toUri())
                 } else {
                     AsyncImage(model = item.uriString, imageLoader = imageLoader, contentDescription = item.title, modifier = Modifier.fillMaxWidth().height(220.dp))
                 }
+                sheetError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 OutlinedTextField(rename, { rename = it }, label = { Text(stringResource(R.string.rename)) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                 Button(
                     enabled = rename.isNotBlank(),
@@ -348,7 +353,6 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                         val trimmed = rename.trim()
                         scope.launch {
                             container.database.mediaDao().upsert(item.copy(title = trimmed))
-                            selected = item.copy(title = trimmed)
                             snackbarHostState.showSnackbar(context.getString(R.string.renamed_ok))
                         }
                     },
@@ -394,6 +398,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = {
                         scope.launch {
+                            sheetError = null
                             runCatching {
                                 val shareUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
                                     MediaStoreSaver.prepareShareUri(context, it)
@@ -401,13 +406,17 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                 com.reelkit.app.ads.AdManager.showInterstitialBeforeAction(context) {
                                     MediaStoreSaver.shareFile(context, shareUri, shareMimeForType(item.mediaType))
                                 }
-                            }.onFailure { message = it.message }
+                            }.onFailure {
+                                sheetError = it.message
+                                message = it.message
+                            }
                         }
                     }) { Text(stringResource(R.string.share)) }
                     OutlinedButton(onClick = {
                         scope.launch {
+                            sheetError = null
                             runCatching {
-                                val target = withContext(Dispatchers.IO) {
+                                val (source, tempSource, output) = withContext(Dispatchers.IO) {
                                     val existingFile = item.filePath?.let(::File)?.takeIf { it.isFile }
                                     val ext = when (item.mediaType) {
                                         MediaType.IMAGE -> "jpg"
@@ -415,58 +424,54 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                         MediaType.AUDIO -> "m4a"
                                         MediaType.VIDEO -> "mp4"
                                     }
-                                    val tempSource = if (existingFile == null) {
+                                    val copiedTemp = if (existingFile == null) {
                                         File(context.cacheDir, "vault_lib_${item.id}.$ext").also { out ->
                                             context.contentResolver.openInputStream(item.uriString.toUri())?.use { src ->
                                                 out.outputStream().use(src::copyTo)
                                             } ?: error(context.getString(R.string.read_media_failed))
                                         }
                                     } else null
-                                    val source = existingFile ?: tempSource ?: error(context.getString(R.string.read_media_failed))
-                                    val output = File(context.filesDir, "vault/${System.currentTimeMillis()}_${item.id}_${source.name}.rkv")
-                                    try {
-                                        output.parentFile?.mkdirs()
-                                        File(output.parentFile, ".nomedia").createNewFile()
-                                        com.reelkit.app.vault.runWithVaultAuth(context) {
-                                            withContext(Dispatchers.IO) { VaultCrypto.encrypt(source, output, context) }
-                                        }
-                                        output
-                                    } catch (t: Throwable) {
-                                        withContext(Dispatchers.IO) { output.delete() }
-                                        throw t
-                                    } finally {
-                                        tempSource?.delete()
+                                    val resolvedSource = existingFile ?: copiedTemp ?: error(context.getString(R.string.read_media_failed))
+                                    val encryptedTarget = File(context.filesDir, "vault/${System.currentTimeMillis()}_${item.id}_${resolvedSource.name}.rkv").also {
+                                        it.parentFile?.mkdirs()
+                                        File(it.parentFile, ".nomedia").createNewFile()
                                     }
+                                    Triple(resolvedSource, copiedTemp, encryptedTarget)
+                                }
+                                try {
+                                    com.reelkit.app.vault.runWithVaultAuth(context) {
+                                        withContext(Dispatchers.IO) { VaultCrypto.encrypt(source, output, context) }
+                                    }
+                                } catch (t: Throwable) {
+                                    withContext(Dispatchers.IO) { output.delete() }
+                                    throw t
+                                } finally {
+                                    withContext(Dispatchers.IO) { tempSource?.delete() }
                                 }
                                 try {
                                     container.database.mediaDao().upsert(
-                                        item.copy(filePath = target.absolutePath, uriString = Uri.fromFile(target).toString(), isInVault = true),
+                                        item.copy(filePath = output.absolutePath, uriString = Uri.fromFile(output).toString(), isInVault = true),
                                     )
                                 } catch (t: Throwable) {
-                                    withContext(Dispatchers.IO) { target.delete() }
+                                    withContext(Dispatchers.IO) { output.delete() }
                                     throw t
                                 }
                                 withContext(Dispatchers.IO) { item.filePath?.let(::File)?.takeIf { it.isFile }?.delete() }
                                 val origUri = item.uriString.toUri()
-                                if (Build.VERSION.SDK_INT >= 30 && origUri.authority == MediaStore.AUTHORITY) {
+                                if (origUri.authority == MediaStore.AUTHORITY) {
                                     deleteOriginal = origUri
                                 }
-                                selected = null
+                                selectedId = null
                                 snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
-                            }.onFailure { message = it.message }
+                            }.onFailure {
+                                sheetError = it.message
+                                message = it.message
+                            }
                         }
                     }) { Text(stringResource(R.string.move_to_vault)) }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(
-                        "tool/status-splitter" to R.string.status_splitter,
-                        "tool/video-compressor" to R.string.video_compressor,
-                        "tool/audio-extractor" to R.string.audio_extractor,
-                        "tool/vertical-blur" to R.string.vertical_blur,
-                        "tool/quick-edit" to R.string.quick_edit,
-                        "tool/frame-grabber" to R.string.frame_grabber,
-                        "tool/sticker-maker" to R.string.sticker_maker,
-                    ).forEach { (route, label) ->
+                    toolsForLibraryMediaType(item.mediaType).forEach { (route, label) ->
                         item {
                             AssistChip(
                                 onClick = {
@@ -475,7 +480,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                             MediaStoreSaver.prepareShareUri(context, it)
                                         } ?: item.uriString.toUri()
                                         onOpenTool(route, openUri)
-                                        selected = null
+                                        selectedId = null
                                     }
                                 },
                                 label = { Text(stringResource(label)) },
@@ -502,7 +507,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                             }
                         }
                         confirmDelete = false
-                        selected = null
+                        selectedId = null
                     }) { Text(stringResource(R.string.delete)) }
                 },
                 dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) } },
@@ -559,5 +564,24 @@ private fun CollectionEditorDialog(
         },
         confirmButton = { TextButton(onClick = { if (name.isNotBlank()) onSave(name.trim(), icons[iconIndex], colors[accent]) }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+internal fun toolsForLibraryMediaType(type: MediaType): List<Pair<String, Int>> = when (type) {
+    MediaType.VIDEO -> listOf(
+        "tool/status-splitter" to R.string.status_splitter,
+        "tool/video-compressor" to R.string.video_compressor,
+        "tool/audio-extractor" to R.string.audio_extractor,
+        "tool/vertical-blur" to R.string.vertical_blur,
+        "tool/quick-edit" to R.string.quick_edit,
+        "tool/frame-grabber" to R.string.frame_grabber,
+        "tool/sticker-maker" to R.string.sticker_maker,
+    )
+    MediaType.AUDIO -> listOf(
+        "tool/voice-tools" to R.string.voice_tools,
+        "tool/audio-extractor" to R.string.audio_extractor,
+    )
+    MediaType.IMAGE, MediaType.STICKER -> listOf(
+        "tool/sticker-maker" to R.string.sticker_maker,
     )
 }

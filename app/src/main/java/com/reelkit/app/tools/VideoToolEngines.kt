@@ -60,7 +60,10 @@ object StatusSplitPlanner {
 
 object StatusSplitterEngine {
     private val ALLOWED_VIDEO_MIMES = setOf("video/avc", "video/hevc", "video/mp4v-es", "video/3gpp")
-    private val ALLOWED_AUDIO_MIMES = setOf("audio/mp4a-latm", "audio/mpeg", "audio/amr-nb", "audio/amr-wb", "audio/ac3", "audio/eac3")
+    private val ALLOWED_AUDIO_MIMES = setOf("audio/mp4a-latm", "audio/amr-nb", "audio/amr-wb")
+
+    internal fun isMonotonicVideoPts(prevRawUs: Long, currentRawUs: Long): Boolean =
+        prevRawUs == Long.MIN_VALUE || currentRawUs > prevRawUs
 
     /** Interleaved keyframe-aligned stream copy with post-mux decode verification. Call off main thread. */
     suspend fun fastSplit(context: Context, uri: Uri, segment: SegmentRange, output: File): File {
@@ -136,7 +139,7 @@ object StatusSplitterEngine {
             val buffer = java.nio.ByteBuffer.allocateDirect(maxBuffer.coerceAtLeast(256 * 1024))
             val info = MediaCodec.BufferInfo()
             var videoSamples = 0
-            var lastVideoPtsUs = -1L
+            var lastRawVideoTimeUs = Long.MIN_VALUE
             var lastAudioPtsUs = -1L
 
             while (extractor.sampleTrackIndex >= 0) {
@@ -148,6 +151,10 @@ object StatusSplitterEngine {
                 if (track == videoTrack && sampleTime >= endUs) break
                 val muxTrack = outputMap.getOrElse(track) { -1 }
                 if (muxTrack >= 0 && sampleTime < endUs) {
+                    if (track != videoTrack && sampleTime < baseUs) {
+                        if (!extractor.advance()) break
+                        continue
+                    }
                     buffer.clear()
                     val size = extractor.readSampleData(buffer, 0)
                     if (size > 0) {
@@ -156,13 +163,20 @@ object StatusSplitterEngine {
                         if (track == videoTrack && videoSamples == 0) {
                             check(isSync) { "First video sample is not sync" }
                         }
-                        var relPtsUs = (sampleTime - baseUs).coerceAtLeast(0L)
-                        if (track == videoTrack) {
-                            if (relPtsUs <= lastVideoPtsUs) relPtsUs = lastVideoPtsUs + 1L
-                            lastVideoPtsUs = relPtsUs
+                        val relPtsUs = if (track == videoTrack) {
+                            check(isMonotonicVideoPts(lastRawVideoTimeUs, sampleTime)) {
+                                "Non-monotonic video PTS (B-frames); falling back to re-encode"
+                            }
+                            lastRawVideoTimeUs = sampleTime
+                            (sampleTime - baseUs).coerceAtLeast(0L)
                         } else {
-                            if (relPtsUs <= lastAudioPtsUs) relPtsUs = lastAudioPtsUs + 1L
-                            lastAudioPtsUs = relPtsUs
+                            val audioPts = sampleTime - baseUs
+                            if (audioPts <= lastAudioPtsUs) {
+                                if (!extractor.advance()) break
+                                continue
+                            }
+                            lastAudioPtsUs = audioPts
+                            audioPts
                         }
                         val codecFlags = (if (isSync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0) or
                             (if (sampleFlags and MediaExtractor.SAMPLE_FLAG_PARTIAL_FRAME != 0) MediaCodec.BUFFER_FLAG_PARTIAL_FRAME else 0)
@@ -535,6 +549,36 @@ object VideoCompressorEngine {
         return originalBytes > 0L && actualBytes > (originalBytes * 0.90).toLong()
     }
 
+    internal fun canDirectCopyForWhatsApp(
+        preset: CompressionPreset,
+        sizeBytes: Long,
+        videoMime: String?,
+        audioMime: String?,
+    ): Boolean = preset == CompressionPreset.WHATSAPP_OPTIMAL &&
+        sizeBytes in 1L..(15L * 1024 * 1024) &&
+        videoMime == "video/avc" &&
+        (audioMime == null || audioMime == "audio/mp4a-latm")
+
+    internal fun shouldApplyFrameDrop(targetFps: Int, sourceFps: Float?): Boolean =
+        targetFps >= 12 && (targetFps < 30 || (sourceFps != null && sourceFps > targetFps + 1f))
+
+    internal fun shouldRetryWithoutCbr(error: Throwable): Boolean = when (error) {
+        is CancellationException,
+        is java.io.IOException,
+        is SecurityException,
+        is OutOfMemoryError,
+        -> false
+        is ExportException -> error.errorCode in setOf(
+            ExportException.ERROR_CODE_ENCODER_INIT_FAILED,
+            ExportException.ERROR_CODE_ENCODING_FAILED,
+            ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED,
+        )
+        is IllegalArgumentException,
+        is IllegalStateException,
+        -> true
+        else -> false
+    }
+
     suspend fun compress(
         context: Context,
         uri: Uri,
@@ -543,6 +587,7 @@ object VideoCompressorEngine {
         sourceWidth: Int = 1920,
         sourceHeight: Int = 1080,
         originalSizeBytes: Long = 0L,
+        sourceFps: Float? = null,
         onProgress: ((Float) -> Unit)? = null,
     ): File {
         suspend fun runPass(
@@ -556,7 +601,9 @@ object VideoCompressorEngine {
             val (outW, outH) = CompressionCalculator.outputDimensions(sourceWidth, sourceHeight, heightLimit)
             val effects = buildList {
                 add(Presentation.createForWidthAndHeight(outW, outH, Presentation.LAYOUT_SCALE_TO_FIT))
-                if (fps in 12..29) add(FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))
+                if (shouldApplyFrameDrop(fps, sourceFps)) {
+                    add(FrameDropEffect.createDefaultFrameDropEffect(fps.toFloat()))
+                }
             }
             return try {
                 Media3Export.export(
@@ -572,8 +619,9 @@ object VideoCompressorEngine {
             } catch (c: CancellationException) {
                 dest.delete()
                 throw c
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 dest.delete()
+                if (!shouldRetryWithoutCbr(e)) throw e
                 Media3Export.export(
                     context = context,
                     uri = uri,
