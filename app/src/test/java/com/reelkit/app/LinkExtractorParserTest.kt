@@ -45,4 +45,51 @@ class LinkExtractorParserTest {
             Parser.buildRedditJsonUrl("https://www.reddit.com/r/videos/comments/abc/post.json?context=3"),
         )
     }
+
+    @Test fun tiktokRehydrationScriptAndUnicodeEscapes() {
+        val html = """
+            <html><head><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"video":{"playAddr":"https:\u002F\u002Fv16-webapp-prime.tiktok.com\u002Fvideo\u002Ftos\u002Fclip\u002F?a=1988\u0026mime_type=video_mp4"}}}}}}
+            </script></head></html>
+        """.trimIndent()
+        assertEquals(
+            "https://v16-webapp-prime.tiktok.com/video/tos/clip/?a=1988&mime_type=video_mp4",
+            Parser.parseTikTokHtmlOrJson(html),
+        )
+    }
+
+    @Test fun instagramEmbedEscapedJsonAndUrlBuilders() {
+        val html = """<script>require("TimeSlice").guard({"video_url":"https:\/\/instagram.fcai1-2.fna.fbcdn.net\/o1\/v\/reel.mp4?_nc_cat=101\u0026oe=123"});</script>"""
+        assertEquals("https://instagram.fcai1-2.fna.fbcdn.net/o1/v/reel.mp4?_nc_cat=101&oe=123", Parser.parseInstagramHtmlOrJson(html))
+
+        assertEquals(
+            listOf(
+                "https://www.instagram.com/reel/DgRxtvDB1yD/embed/captioned/",
+                "https://www.instagram.com/p/DgRxtvDB1yD/embed/captioned/",
+                "https://www.instagram.com/reel/DgRxtvDB1yD/?igsh=abc",
+            ),
+            Parser.buildInstagramEmbedUrls("https://www.instagram.com/reel/DgRxtvDB1yD/?igsh=abc"),
+        )
+        assertEquals(
+            listOf("https://www.instagram.com/share/v/xyz/"),
+            Parser.buildInstagramEmbedUrls("https://www.instagram.com/share/v/xyz/"),
+        )
+    }
+
+    @Test fun facebookPrefersHdOverSdInHtml() {
+        val html = """<html><script>var data={"browser_native_sd_url":"https:\/\/video.fbcdn.net\/sd.mp4?a=1\u0026b=2","browser_native_hd_url":"https:\/\/video.fbcdn.net\/hd.mp4?a=1\u0026b=2"};</script></html>"""
+        assertEquals("https://video.fbcdn.net/hd.mp4?a=1&b=2", Parser.parseFacebookHtml(html))
+    }
+
+    @Test fun twitterPicksHighestBitrateMp4VariantAndComputesToken() {
+        val json = """
+            {"mediaDetails":[{"video_info":{"variants":[
+              {"content_type":"application/x-mpegURL","url":"https://video.twimg.com/clip.m3u8"},
+              {"bitrate":432000,"content_type":"video/mp4","url":"https://video.twimg.com/low.mp4"},
+              {"bitrate":2176000,"content_type":"video/mp4","url":"https://video.twimg.com/high.mp4"}
+            ]}}]}
+        """.trimIndent()
+        assertEquals("https://video.twimg.com/high.mp4", Parser.parseTwitterJsonOrHtml(json))
+        assertTrue(Parser.computeTwitterSyndicationToken("1629112594366197761").isNotBlank())
+    }
 }

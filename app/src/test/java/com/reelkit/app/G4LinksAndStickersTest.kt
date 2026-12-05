@@ -38,6 +38,9 @@ class G4LinksAndStickersTest {
             ),
         )
         assertEquals("https://cdn.example.org/stream.mp4", chosenByType)
+
+        assertTrue(SnifferCandidatePicker.isMediaCandidate("https://v16-webapp-prime.tiktok.com/video/tos/alisg/abc/?a=1988&mime_type=video_mp4", "*/*"))
+        assertFalse(SnifferCandidatePicker.isMediaCandidate("https://video.fbcdn.net/v/chunk.mp4?bytestart=0&byteend=65535", "video/mp4"))
     }
 
     @Test

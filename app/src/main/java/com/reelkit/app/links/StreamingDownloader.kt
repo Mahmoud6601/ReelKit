@@ -62,6 +62,7 @@ class StreamingDownloader {
         output: File,
         referer: String? = null,
         cookies: String? = null,
+        userAgent: String? = null,
     ): Flow<DownloadProgress> = flow {
         when (PlatformPolicyGuard.check(url)) {
             LinkCheckResult.BlockedYouTube -> throw SecurityException("YouTube links are blocked by policy")
@@ -74,7 +75,8 @@ class StreamingDownloader {
         try {
             val requestBuilder = Request.Builder()
                 .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Android 14) AppleWebKit/537.36 Chrome/123 Mobile Safari/537.36")
+                .header("User-Agent", userAgent ?: PublicLinkExtractor.MOBILE_UA)
+                .header("Accept", "*/*")
             if (!referer.isNullOrBlank()) requestBuilder.header("Referer", referer)
             if (!cookies.isNullOrBlank()) requestBuilder.header("Cookie", cookies)
             val request = requestBuilder.build()

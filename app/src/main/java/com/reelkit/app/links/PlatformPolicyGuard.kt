@@ -150,9 +150,9 @@ object PlatformPolicyGuard {
         if (scheme != "https") return LinkCheckResult.Invalid
         if (isDisallowedLiteralHost(rawHost)) return LinkCheckResult.Invalid
         val platform = when {
-            rawHost == "instagram.com" || rawHost.endsWith(".instagram.com") -> LinkPlatform.INSTAGRAM
+            rawHost == "instagram.com" || rawHost.endsWith(".instagram.com") || rawHost == "instagr.am" -> LinkPlatform.INSTAGRAM
             rawHost == "tiktok.com" || rawHost.endsWith(".tiktok.com") -> LinkPlatform.TIKTOK
-            rawHost == "facebook.com" || rawHost.endsWith(".facebook.com") || rawHost == "fb.watch" || rawHost.endsWith(".fb.watch") -> LinkPlatform.FACEBOOK
+            rawHost == "facebook.com" || rawHost.endsWith(".facebook.com") || rawHost == "fb.watch" || rawHost.endsWith(".fb.watch") || rawHost == "fb.com" -> LinkPlatform.FACEBOOK
             rawHost == "x.com" || rawHost.endsWith(".x.com") || rawHost == "twitter.com" || rawHost.endsWith(".twitter.com") -> LinkPlatform.X_TWITTER
             rawHost == "reddit.com" || rawHost.endsWith(".reddit.com") || rawHost == "redd.it" -> LinkPlatform.REDDIT
             rawHost == "pinterest.com" || rawHost.endsWith(".pinterest.com") || rawHost == "pin.it" -> LinkPlatform.PINTEREST

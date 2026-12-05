@@ -8,42 +8,182 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
-data class ExtractedMedia(val mediaUrl: String, val platform: LinkPlatform, val audioUrl: String? = null, val fallbackRequired: Boolean = false)
+data class ExtractedMedia(
+    val mediaUrl: String,
+    val platform: LinkPlatform,
+    val audioUrl: String? = null,
+    val fallbackRequired: Boolean = false,
+    val referer: String? = null,
+    val cookies: String? = null,
+    val userAgent: String? = null,
+)
+
+private class InMemoryCookieJar : CookieJar {
+    private val cookiesByKey = LinkedHashMap<String, Cookie>()
+
+    @Synchronized
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        cookies.forEach { cookie ->
+            val key = "${cookie.domain}|${cookie.path}|${cookie.name}"
+            cookiesByKey[key] = cookie
+        }
+    }
+
+    @Synchronized
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        cookiesByKey.entries.removeIf { it.value.expiresAt < now }
+        return cookiesByKey.values.filter { it.matches(url) }
+    }
+
+    @Synchronized
+    fun cookieHeaderFor(targetUrl: String, pageUrl: String): String? {
+        val now = System.currentTimeMillis()
+        cookiesByKey.entries.removeIf { it.value.expiresAt < now }
+        val target = targetUrl.toHttpUrlOrNull()
+        val page = pageUrl.toHttpUrlOrNull()
+        val matched = LinkedHashMap<String, String>()
+        if (target != null) {
+            cookiesByKey.values.filter { it.matches(target) }.forEach { matched[it.name] = it.value }
+            // Also include parent-domain session cookies if CDN host shares the root domain.
+            val targetRoot = rootDomain(target.host)
+            cookiesByKey.values
+                .filter { rootDomain(it.domain) == targetRoot }
+                .forEach { matched.putIfAbsent(it.name, it.value) }
+        }
+        if (matched.isEmpty() && page != null) {
+            cookiesByKey.values.filter { it.matches(page) }.forEach { matched[it.name] = it.value }
+        }
+        if (matched.isEmpty()) return null
+        return matched.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun rootDomain(host: String): String {
+        val parts = host.trimStart('.').lowercase(Locale.ROOT).split('.')
+        return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else host.lowercase(Locale.ROOT)
+    }
+}
 
 object PublicLinkExtractor {
+    const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    const val MOBILE_UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .dns(ValidatedPublicDns)
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
         .build()
-    private val mediaPattern = Regex("""https?://[^"'\s<>]+?\.(?:mp4|webm|m4a)(?:\?[^"'\s<>]*)?""", RegexOption.IGNORE_CASE)
-    private val htmlUrl = Regex("""(?:og:video(?::url)?|video_url|playAddr|contentUrl|fallback_url|downloadAddr|playable_url)[^>]{0,240}?(?:content|=|:)\s*["']([^"']+)""", RegexOption.IGNORE_CASE)
 
-    fun parseTikTokHtmlOrJson(body: String): String? = findMedia(body, listOf("playAddr", "downloadAddr", "contentUrl"))
-    fun parseInstagramHtmlOrJson(body: String): String? = findMedia(body, listOf("video_url", "og:video", "contentUrl"))
+    private val mediaPattern = Regex("""https?://[^"'\s<>\\]+?\.(?:mp4|webm|m4a)(?:\?[^"'\s<>\\]*)?""", RegexOption.IGNORE_CASE)
+    private val htmlUrl = Regex("""(?:og:video(?::url|:secure_url)?|video_url|playAddr|contentUrl|fallback_url|downloadAddr|playable_url(?:_quality_hd)?|browser_native_(?:hd|sd)_url|playbackUrl)[^>]{0,240}?(?:content|=|:)\s*["']([^"']+)""", RegexOption.IGNORE_CASE)
+    private val metaContentPattern = Regex("""<meta[^>]+(?:property|name)=["']og:video(?::url|:secure_url)?["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val metaContentReversePattern = Regex("""<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["']og:video(?::url|:secure_url)?["']""", RegexOption.IGNORE_CASE)
+    private val scriptTagPatterns = listOf(
+        Regex("""<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+        Regex("""<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
+    )
+    private val nonMediaExtensions = setOf("m3u8", "mpd", "jpg", "jpeg", "png", "webp", "gif", "svg", "css", "js")
+
+    fun parseTikTokHtmlOrJson(body: String): String? =
+        findMedia(body, listOf("playAddr", "downloadAddr", "contentUrl"))
+
+    fun parseInstagramHtmlOrJson(body: String): String? =
+        findMedia(body, listOf("video_url", "playable_url_quality_hd", "playable_url", "og:video", "contentUrl"))
+
     fun parseRedditJson(body: String): Pair<String?, String?> {
         val root = runCatching { json.parseToJsonElement(body) }.getOrNull()
         val data = root?.let { findKey(it, "secure_media") ?: findKey(it, "media") } ?: root
         return primitive(data, "fallback_url") to primitive(data, "dash_url")
     }
-    fun parseTwitterJsonOrHtml(body: String): String? = findMedia(body, listOf("video_url", "contentUrl", "playbackUrl", "og:video"))
-    fun parseFacebookHtml(body: String): String? = findMedia(body, listOf("og:video", "playable_url", "browser_native_hd_url", "browser_native_sd_url"))
-    fun parsePinterestHtmlOrJson(body: String): String? = findMedia(body, listOf("contentUrl", "playAddr", "downloadAddr", "url"))
+
+    fun parseTwitterJsonOrHtml(body: String): String? {
+        val root = runCatching { json.parseToJsonElement(unescapeUrl(body)) }.getOrNull()
+            ?: runCatching { json.parseToJsonElement(body) }.getOrNull()
+        bestTwitterVariantUrl(root)?.let { return it }
+        return findMedia(body, listOf("video_url", "playbackUrl", "contentUrl", "og:video"))
+    }
+
+    fun parseFacebookHtml(body: String): String? =
+        findMedia(body, listOf("browser_native_hd_url", "playable_url_quality_hd", "browser_native_sd_url", "playable_url", "og:video"))
+
+    fun parsePinterestHtmlOrJson(body: String): String? =
+        findMedia(body, listOf("contentUrl", "url", "playAddr", "downloadAddr"))
+
+    private fun bestTwitterVariantUrl(root: JsonElement?): String? {
+        if (root == null) return null
+        val variants = findKey(root, "variants") as? JsonArray ?: return null
+        return variants
+            .mapNotNull { it as? JsonObject }
+            .filter { obj ->
+                val mime = ((obj["content_type"] ?: obj["type"]) as? JsonPrimitive)?.contentOrNull.orEmpty().lowercase(Locale.ROOT)
+                mime.contains("mp4") || mime.isEmpty()
+            }
+            .sortedByDescending { obj -> (obj["bitrate"] as? JsonPrimitive)?.longOrNull ?: 0L }
+            .firstNotNullOfOrNull { obj ->
+                val raw = ((obj["url"] ?: obj["src"]) as? JsonPrimitive)?.contentOrNull ?: return@firstNotNullOfOrNull null
+                normalizeUrl(raw)
+            }
+    }
 
     private fun findMedia(body: String, keys: List<String>): String? {
-        val normalized = body.replace("\\/", "/").replace("\\u0026", "&").replace("&amp;", "&")
-        val root = runCatching { json.parseToJsonElement(normalized) }.getOrNull()
-        keys.forEach { key -> findString(root, key)?.let { normalizeUrl(it)?.let { url -> return url } } }
+        if (body.isBlank()) return null
+
+        // 1. Parse direct JSON response or embedded script JSON payloads in key priority order.
+        val jsonCandidates = buildList {
+            add(body)
+            scriptTagPatterns.forEach { pat ->
+                pat.findAll(body).forEach { match -> add(match.groupValues[1]) }
+            }
+        }
+        for (candidateJson in jsonCandidates) {
+            val root = runCatching { json.parseToJsonElement(candidateJson) }.getOrNull()
+            if (root != null) {
+                for (key in keys) {
+                    findString(root, key)?.let { raw ->
+                        normalizeUrl(raw)?.let { return it }
+                    }
+                }
+            }
+        }
+
+        // 2. Normalize escaped slashes / unicode escapes once so HTML & inline JSON share a clean form.
+        val normalized = unescapeBody(body)
+
+        // 3. Search key-value pairs in strict key priority order (e.g., HD before SD).
+        for (key in keys) {
+            if (key == "og:video") {
+                listOf(metaContentPattern, metaContentReversePattern).forEach { pattern ->
+                    pattern.findAll(normalized).forEach { match ->
+                        normalizeUrl(match.groupValues[1])?.let { return it }
+                    }
+                }
+            } else {
+                val keyPattern = Regex("""["']${Regex.escape(key)}["']\s*:\s*["'](https?://[^"'\s<>]+)["']""", RegexOption.IGNORE_CASE)
+                keyPattern.findAll(normalized).forEach { match ->
+                    normalizeUrl(match.groupValues[1])?.let { return it }
+                }
+            }
+        }
+
+        // 4. Generic attribute/HTML fallback and direct progressive media URLs.
         htmlUrl.findAll(normalized).forEach { m -> normalizeUrl(m.groupValues[1])?.let { return it } }
-        mediaPattern.find(normalized)?.value?.let { normalizeUrl(it)?.let { url -> return url } }
+        mediaPattern.findAll(normalized).forEach { m -> normalizeUrl(m.value)?.let { return it } }
         return null
     }
 
@@ -61,11 +201,37 @@ object PublicLinkExtractor {
         else -> null
     }
 
-    private fun normalizeUrl(raw: String): String? =
-        raw.replace("\\u0026", "&").replace("\\/", "/").replace("&amp;", "&")
-            .takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
+    private fun unescapeBody(raw: String): String = raw
+        .replace("""\\\/""", "/")
+        .replace("""\/""", "/")
+        .replace("""\"""", "\"")
+        .replace("""\u002F""", "/", ignoreCase = true)
+        .replace("""\u0026""", "&", ignoreCase = true)
+        .replace("""\u003D""", "=", ignoreCase = true)
+        .replace("""\u003F""", "?", ignoreCase = true)
+        .replace("""\u0025""", "%", ignoreCase = true)
+        .replace("&amp;", "&")
 
-    private fun readUtf8Capped(body: okhttp3.ResponseBody?, maxBytes: Int = 2 * 1024 * 1024): String {
+    private fun unescapeUrl(raw: String): String = raw
+        .replace("""\\\/""", "/")
+        .replace("""\/""", "/")
+        .replace("""\u002F""", "/", ignoreCase = true)
+        .replace("""\u0026""", "&", ignoreCase = true)
+        .replace("""\u003D""", "=", ignoreCase = true)
+        .replace("""\u003F""", "?", ignoreCase = true)
+        .replace("""\u0025""", "%", ignoreCase = true)
+        .replace("&amp;", "&")
+        .trim()
+
+    private fun normalizeUrl(raw: String): String? {
+        val cleaned = unescapeUrl(raw)
+        if (PlatformPolicyGuard.check(cleaned) !is LinkCheckResult.Allowed) return null
+        val pathExt = cleaned.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (pathExt in nonMediaExtensions) return null
+        return cleaned
+    }
+
+    private fun readUtf8Capped(body: okhttp3.ResponseBody?, maxBytes: Int = 4 * 1024 * 1024): String {
         if (body == null) return ""
         val source = body.source()
         source.request(maxBytes.toLong())
@@ -80,7 +246,7 @@ object PublicLinkExtractor {
         return candidates.firstOrNull { candidate ->
             runCatching {
                 val head = Request.Builder().url(candidate).head()
-                    .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/123.0.0.0 Safari/537.36")
+                    .header("User-Agent", DESKTOP_UA)
                     .build()
                 client.newCall(head).execute().use { it.isSuccessful }
             }.getOrDefault(false)
@@ -98,24 +264,139 @@ object PublicLinkExtractor {
         return jsonBase + query + fragment
     }
 
+    internal fun buildInstagramEmbedUrls(url: String): List<String> {
+        val match = Regex("""/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE).find(url)
+        val code = match?.groupValues?.getOrNull(1)
+        return buildList {
+            if (!code.isNullOrBlank()) {
+                add("https://www.instagram.com/reel/$code/embed/captioned/")
+                add("https://www.instagram.com/p/$code/embed/captioned/")
+            }
+            add(url)
+        }.distinct()
+    }
+
+    internal fun computeTwitterSyndicationToken(tweetId: String): String {
+        val idNum = tweetId.toDoubleOrNull() ?: return ""
+        val value = (idNum / 1e15) * Math.PI
+        return java.lang.Double.toString(value)
+            .let { raw ->
+                // Convert IEEE fraction components using base-36 matching Twitter syndication token generation.
+                val intPart = value.toLong()
+                val frac = value - intPart
+                val intB36 = intPart.toString(36)
+                val sb = StringBuilder(intB36)
+                var rem = frac
+                repeat(12) {
+                    rem *= 36.0
+                    val digit = rem.toInt().coerceIn(0, 35)
+                    sb.append(Character.forDigit(digit, 36))
+                    rem -= digit
+                }
+                val token = sb.toString().replace("0", "")
+                token.ifBlank { raw }
+            }
+    }
+
+    private data class FetchAttempt(val targetUrl: String, val userAgent: String, val isApi: Boolean = false)
+
+    private fun buildAttempts(url: String, platform: LinkPlatform, localClient: OkHttpClient): List<FetchAttempt> {
+        return when (platform) {
+            LinkPlatform.TIKTOK -> listOf(
+                FetchAttempt(url, MOBILE_UA),
+                FetchAttempt(url, DESKTOP_UA),
+            )
+            LinkPlatform.INSTAGRAM -> {
+                val directEmbeds = buildInstagramEmbedUrls(url)
+                val resolvedUrl = if (directEmbeds.size == 1) resolveRedirectUrl(localClient, url, MOBILE_UA) else null
+                val allTargets = if (resolvedUrl != null && resolvedUrl != url) {
+                    (buildInstagramEmbedUrls(resolvedUrl) + directEmbeds).distinct()
+                } else {
+                    directEmbeds
+                }
+                allTargets.map { FetchAttempt(it, DESKTOP_UA) }
+            }
+            LinkPlatform.FACEBOOK -> listOf(
+                FetchAttempt(url, DESKTOP_UA),
+                FetchAttempt(url, MOBILE_UA),
+            )
+            LinkPlatform.X_TWITTER -> {
+                val tweetId = Regex("""/(?:status|statuses)/(\d+)""").find(url)?.groupValues?.get(1)
+                buildList {
+                    if (tweetId != null) {
+                        val token = computeTwitterSyndicationToken(tweetId)
+                        add(FetchAttempt("https://cdn.syndication.twimg.com/tweet-result?id=$tweetId&lang=en&token=$token", DESKTOP_UA, isApi = true))
+                    }
+                    add(FetchAttempt(url, DESKTOP_UA))
+                }
+            }
+            LinkPlatform.REDDIT -> {
+                val canonical = if (url.contains("redd.it", ignoreCase = true) || url.contains("/s/", ignoreCase = true)) {
+                    resolveRedirectUrl(localClient, url, DESKTOP_UA) ?: url
+                } else url
+                listOf(FetchAttempt(buildRedditJsonUrl(canonical), DESKTOP_UA, isApi = true))
+            }
+            else -> listOf(FetchAttempt(url, DESKTOP_UA))
+        }
+    }
+
+    private fun resolveRedirectUrl(localClient: OkHttpClient, url: String, userAgent: String): String? = runCatching {
+        val req = buildNavigationRequest(url, userAgent, isApi = false)
+        localClient.newCall(req).execute().use { resp -> resp.request.url.toString() }
+    }.getOrNull()
+
+    private fun buildNavigationRequest(url: String, userAgent: String, isApi: Boolean): Request {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", userAgent)
+            .header("Accept-Language", "en-US,en;q=0.9")
+        if (isApi) {
+            builder.header("Accept", "application/json,text/plain,*/*")
+        } else {
+            builder
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
+                .header("Sec-Fetch-Dest", "document")
+                .header("Sec-Fetch-Mode", "navigate")
+                .header("Sec-Fetch-Site", "none")
+                .header("Sec-Fetch-User", "?1")
+                .header("Upgrade-Insecure-Requests", "1")
+        }
+        return builder.build()
+    }
+
+    private fun defaultRefererFor(platform: LinkPlatform, pageUrl: String): String = when (platform) {
+        LinkPlatform.TIKTOK -> "https://www.tiktok.com/"
+        LinkPlatform.INSTAGRAM -> "https://www.instagram.com/"
+        LinkPlatform.FACEBOOK -> "https://www.facebook.com/"
+        LinkPlatform.X_TWITTER -> "https://x.com/"
+        LinkPlatform.REDDIT -> "https://www.reddit.com/"
+        LinkPlatform.PINTEREST -> "https://www.pinterest.com/"
+        else -> pageUrl
+    }
+
     suspend fun extract(url: String, platform: LinkPlatform): Result<ExtractedMedia> = withContext(Dispatchers.IO) {
         runCatching {
             if (PlatformPolicyGuard.isBlockedUrl(url)) throw SecurityException("YouTube links are blocked by policy")
-            if (platform == LinkPlatform.DIRECT_MEDIA) return@runCatching ExtractedMedia(url, platform)
-            val page = if (platform == LinkPlatform.REDDIT) buildRedditJsonUrl(url) else url
-            val tweetId = if (platform == LinkPlatform.X_TWITTER) Regex("/(?:status|statuses)/(\\d+)").find(url)?.groupValues?.get(1) else null
-            val targets = listOfNotNull(tweetId?.let { "https://cdn.syndication.twimg.com/tweet-result?id=$it&lang=en" }, page)
+            if (platform == LinkPlatform.DIRECT_MEDIA) {
+                return@runCatching ExtractedMedia(url, platform, userAgent = DESKTOP_UA)
+            }
+            val jar = InMemoryCookieJar()
+            val localClient = client.newBuilder().cookieJar(jar).build()
+            val attempts = buildAttempts(url, platform, localClient)
+
             var media: String? = null
+            var usedUa = DESKTOP_UA
+            var usedPageUrl = url
             var redditPair: Pair<String?, String?>? = null
             var lastSecurityError: SecurityException? = null
-            for (target in targets) {
+
+            for (attempt in attempts) {
                 try {
-                    val request = Request.Builder().url(target)
-                        .header("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/123.0.0.0 Safari/537.36")
-                        .header("Accept", "text/html,application/json,*/*")
-                        .build()
-                    client.newCall(request).execute().use { response ->
+                    val request = buildNavigationRequest(attempt.targetUrl, attempt.userAgent, attempt.isApi)
+                    localClient.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) error("HTTP ${response.code}")
+                        usedPageUrl = response.request.url.toString()
+                        usedUa = attempt.userAgent
                         val body = readUtf8Capped(response.body)
                         if (platform == LinkPlatform.REDDIT) redditPair = parseRedditJson(body)
                         media = when (platform) {
@@ -135,17 +416,26 @@ object PublicLinkExtractor {
                 }
                 if (media != null) break
             }
+
             if (media == null && lastSecurityError != null) {
                 throw lastSecurityError
             }
             val safeMedia = media?.takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
             if (safeMedia == null) {
-                ExtractedMedia("", platform, fallbackRequired = true)
+                ExtractedMedia("", platform, fallbackRequired = true, userAgent = usedUa)
             } else {
                 val resolvedAudio = if (platform == LinkPlatform.REDDIT && redditPair?.first != null) {
                     resolveRedditAudioUrl(safeMedia)?.takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
                 } else null
-                ExtractedMedia(safeMedia, platform, audioUrl = resolvedAudio)
+                val cookieHeader = jar.cookieHeaderFor(safeMedia, usedPageUrl)
+                ExtractedMedia(
+                    mediaUrl = safeMedia,
+                    platform = platform,
+                    audioUrl = resolvedAudio,
+                    referer = defaultRefererFor(platform, usedPageUrl),
+                    cookies = cookieHeader,
+                    userAgent = usedUa,
+                )
             }
         }
     }

@@ -111,6 +111,88 @@ fun LinkSaverScreen(
         }
     }
 
+    suspend fun streamToFile(
+        mediaUrl: String,
+        audioUrl: String?,
+        referer: String?,
+        cookies: String?,
+        userAgent: String?,
+    ) {
+        val ext = mediaUrl.substringBefore('?').substringAfterLast('.', "mp4").lowercase()
+            .let { if (it in setOf("mp4", "webm", "m4a", "mov")) it else "mp4" }
+        val downloadDir = File(context.cacheDir, "downloads").apply { mkdirs() }
+        val rawVideo = File(downloadDir, "reelkit_${System.currentTimeMillis()}.$ext")
+        val downloader = StreamingDownloader()
+        downloader.download(mediaUrl, rawVideo, referer = referer, cookies = cookies, userAgent = userAgent)
+            .collect { progress = it }
+
+        val finalFile = if (audioUrl != null) {
+            val tempAudio = File(downloadDir, "reelkit_audio_${System.currentTimeMillis()}.mp4")
+            val muxed = File(downloadDir, "reelkit_muxed_${System.currentTimeMillis()}.mp4")
+            runCatching {
+                downloader.download(audioUrl, tempAudio, referer = referer, cookies = cookies, userAgent = userAgent).collect { }
+                val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(rawVideo)) }
+                val durMs = (validation as? MediaValidationResult.Valid)?.info?.durationMs ?: 60_000L
+                Media3Export.replaceAudio(context, Uri.fromFile(rawVideo), Uri.fromFile(tempAudio), durMs, muxed)
+                rawVideo.delete()
+                muxed
+            }.getOrElse {
+                muxed.delete()
+                rawVideo
+            }.also {
+                tempAudio.delete()
+            }
+        } else {
+            rawVideo
+        }
+        output = finalFile
+        progress = null
+    }
+
+    fun launchWithDownloadErrorHandling(block: suspend () -> Unit) {
+        blocked = false
+        error = null
+        output = null
+        progress = null
+        busy = true
+        job?.cancel()
+        job = scope.launch {
+            try {
+                block()
+            } catch (_: SecurityException) {
+                blocked = true
+                error = context.getString(R.string.youtube_policy_message)
+            } catch (t: Throwable) {
+                if (t !is CancellationException) {
+                    error = if (t.message == "Not enough storage space") {
+                        context.getString(R.string.not_enough_storage_space)
+                    } else {
+                        t.message ?: context.getString(R.string.download_failed)
+                    }
+                }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun downloadDirectMedia(captured: CapturedMedia) {
+        if (PlatformPolicyGuard.isBlockedUrl(captured.url)) {
+            blocked = true
+            error = context.getString(R.string.youtube_policy_message)
+            return
+        }
+        launchWithDownloadErrorHandling {
+            streamToFile(
+                mediaUrl = captured.url,
+                audioUrl = null,
+                referer = captured.referer,
+                cookies = captured.cookies,
+                userAgent = captured.userAgent,
+            )
+        }
+    }
+
     fun checkAndFetch(candidate: String, referer: String? = null, cookies: String? = null) {
         when (val check = PlatformPolicyGuard.check(candidate)) {
             LinkCheckResult.BlockedYouTube -> {
@@ -124,62 +206,20 @@ fun LinkSaverScreen(
                 output = null
             }
             is LinkCheckResult.Allowed -> {
-                blocked = false
-                error = null
-                output = null
-                busy = true
-                job?.cancel()
-                job = scope.launch {
-                    try {
-                        val extracted = PublicLinkExtractor.extract(check.url, check.platform).getOrThrow()
-                        if (extracted.fallbackRequired) {
-                            fallbackUrl = check.url
-                            error = context.getString(R.string.webview_fallback_message)
-                            return@launch
-                        }
-                        val mediaUrl = extracted.mediaUrl.ifBlank { error(context.getString(R.string.media_not_found)) }
-                        val ext = mediaUrl.substringBefore('?').substringAfterLast('.', "mp4").lowercase()
-                            .let { if (it in setOf("mp4", "webm", "m4a", "mov")) it else "mp4" }
-                        val downloadDir = File(context.cacheDir, "downloads").apply { mkdirs() }
-                        val rawVideo = File(downloadDir, "reelkit_${System.currentTimeMillis()}.$ext")
-                        val requestReferer = referer ?: check.url
-                        StreamingDownloader().download(mediaUrl, rawVideo, referer = requestReferer, cookies = cookies).collect { progress = it }
-
-                        val finalFile = if (extracted.audioUrl != null) {
-                            val tempAudio = File(downloadDir, "reelkit_audio_${System.currentTimeMillis()}.mp4")
-                            val muxed = File(downloadDir, "reelkit_muxed_${System.currentTimeMillis()}.mp4")
-                            runCatching {
-                                StreamingDownloader().download(extracted.audioUrl, tempAudio, referer = requestReferer, cookies = cookies).collect { }
-                                val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(rawVideo)) }
-                                val durMs = (validation as? MediaValidationResult.Valid)?.info?.durationMs ?: 60_000L
-                                Media3Export.replaceAudio(context, Uri.fromFile(rawVideo), Uri.fromFile(tempAudio), durMs, muxed)
-                                rawVideo.delete()
-                                muxed
-                            }.getOrElse {
-                                muxed.delete()
-                                rawVideo
-                            }.also {
-                                tempAudio.delete()
-                            }
-                        } else {
-                            rawVideo
-                        }
-                        output = finalFile
-                        progress = null
-                    } catch (sec: SecurityException) {
-                        blocked = true
-                        error = context.getString(R.string.youtube_policy_message)
-                    } catch (t: Throwable) {
-                        if (t !is CancellationException) {
-                            error = if (t.message == "Not enough storage space") {
-                                context.getString(R.string.not_enough_storage_space)
-                            } else {
-                                t.message ?: context.getString(R.string.download_failed)
-                            }
-                        }
-                    } finally {
-                        busy = false
+                launchWithDownloadErrorHandling {
+                    val extracted = PublicLinkExtractor.extract(check.url, check.platform).getOrThrow()
+                    if (extracted.fallbackRequired) {
+                        fallbackUrl = check.url
+                        return@launchWithDownloadErrorHandling
                     }
+                    val mediaUrl = extracted.mediaUrl.ifBlank { error(context.getString(R.string.media_not_found)) }
+                    streamToFile(
+                        mediaUrl = mediaUrl,
+                        audioUrl = extracted.audioUrl,
+                        referer = extracted.referer ?: referer ?: check.url,
+                        cookies = extracted.cookies ?: cookies,
+                        userAgent = extracted.userAgent,
+                    )
                 }
             }
         }
@@ -240,10 +280,19 @@ fun LinkSaverScreen(
                         Text(it, color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         if (!blocked && !busy && url.isNotBlank()) {
                             Spacer(Modifier.height(4.dp))
-                            TextButton(
-                                onClick = { checkAndFetch(url) },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text(stringResource(R.string.retry)) }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = { checkAndFetch(url) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text(stringResource(R.string.retry)) }
+                                val checked = PlatformPolicyGuard.check(url)
+                                if (checked is LinkCheckResult.Allowed) {
+                                    TextButton(
+                                        onClick = { fallbackUrl = checked.url },
+                                        modifier = Modifier.heightIn(min = 48.dp),
+                                    ) { Text(stringResource(R.string.webview_open_page)) }
+                                }
+                            }
                         }
                     }
                 }
@@ -430,14 +479,19 @@ fun LinkSaverScreen(
             url = target,
             onCaptured = { captured ->
                 fallbackUrl = null
-                checkAndFetch(captured.url, referer = captured.referer, cookies = captured.cookies)
+                downloadDirectMedia(captured)
             },
             onBlockedYouTube = {
                 fallbackUrl = null
                 blocked = true
                 error = context.getString(R.string.youtube_policy_message)
             },
-            onDismiss = { fallbackUrl = null },
+            onDismiss = {
+                fallbackUrl = null
+                if (output == null && !busy && error == null) {
+                    error = context.getString(R.string.webview_fallback_message)
+                }
+            },
         )
     }
 }
