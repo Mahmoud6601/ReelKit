@@ -31,7 +31,13 @@ class PlatformPolicyGuardTest {
             LinkPlatform.X_TWITTER to listOf("https://x.com/user/status/123", "https://twitter.com/user/status/123"),
             LinkPlatform.REDDIT to listOf("https://reddit.com/r/test/comments/123", "https://redd.it/123"),
             LinkPlatform.PINTEREST to listOf("https://pinterest.com/pin/123", "https://pin.it/abc"),
-            LinkPlatform.DIRECT_MEDIA to listOf("https://cdn.example.org/video.mp4", "https://cdn.example.org/VIDEO.MP4?token=abc"),
+            LinkPlatform.DIRECT_MEDIA to listOf(
+                "https://cdn.example.org/video.mp4",
+                "https://cdn.example.org/VIDEO.MP4?token=abc",
+                "https://cdn.example.org/photo.jpg",
+                "https://cdn.example.org/photo.png?size=orig",
+                "https://cdn.example.org/anim.webp",
+            ),
             LinkPlatform.OTHER_PUBLIC to listOf("https://example.org/page", "https://youtube.com.example.org/watch", "https://notyoutube.com/watch")
         ).forEach { (platform, urls) -> urls.forEach { url ->
             val result = PlatformPolicyGuard.check(url)

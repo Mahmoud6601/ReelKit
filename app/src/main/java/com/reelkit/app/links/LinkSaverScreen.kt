@@ -15,7 +15,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.AlertDialog
@@ -117,33 +121,49 @@ fun LinkSaverScreen(
         referer: String?,
         cookies: String?,
         userAgent: String?,
+        mediaKind: ExtractedMediaKind,
     ) {
-        val ext = mediaUrl.substringBefore('?').substringAfterLast('.', "mp4").lowercase()
-            .let { if (it in setOf("mp4", "webm", "m4a", "mov")) it else "mp4" }
+        val allowedExts = setOf("mp4", "webm", "m4a", "mov", "jpg", "jpeg", "png", "webp", "gif")
+        val defaultExt = when (mediaKind) {
+            ExtractedMediaKind.IMAGE -> "jpg"
+            ExtractedMediaKind.AUDIO -> "m4a"
+            ExtractedMediaKind.VIDEO -> "mp4"
+        }
+        val ext = mediaUrl.substringBefore('?').substringAfterLast('.', defaultExt).lowercase()
+            .let { if (it in allowedExts) it else defaultExt }
         val downloadDir = File(context.cacheDir, "downloads").apply { mkdirs() }
-        val rawVideo = File(downloadDir, "reelkit_${System.currentTimeMillis()}.$ext")
+        val rawFile = File(downloadDir, "reelkit_${System.currentTimeMillis()}.$ext")
         val downloader = StreamingDownloader()
-        downloader.download(mediaUrl, rawVideo, referer = referer, cookies = cookies, userAgent = userAgent)
+        downloader.download(mediaUrl, rawFile, referer = referer, cookies = cookies, userAgent = userAgent)
             .collect { progress = it }
 
-        val finalFile = if (audioUrl != null) {
+        val detectedExt = withContext(Dispatchers.IO) { MediaMagicValidator.detectExtension(rawFile, ext) }
+        val normalizedFile = if (detectedExt != ext && detectedExt in allowedExts) {
+            File(downloadDir, "${rawFile.nameWithoutExtension}.$detectedExt").let { target ->
+                if (rawFile.renameTo(target)) target else rawFile
+            }
+        } else {
+            rawFile
+        }
+
+        val finalFile = if (audioUrl != null && mediaKind == ExtractedMediaKind.VIDEO) {
             val tempAudio = File(downloadDir, "reelkit_audio_${System.currentTimeMillis()}.mp4")
             val muxed = File(downloadDir, "reelkit_muxed_${System.currentTimeMillis()}.mp4")
             runCatching {
                 downloader.download(audioUrl, tempAudio, referer = referer, cookies = cookies, userAgent = userAgent).collect { }
-                val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(rawVideo)) }
+                val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(normalizedFile)) }
                 val durMs = (validation as? MediaValidationResult.Valid)?.info?.durationMs ?: 60_000L
-                Media3Export.replaceAudio(context, Uri.fromFile(rawVideo), Uri.fromFile(tempAudio), durMs, muxed)
-                rawVideo.delete()
+                Media3Export.replaceAudio(context, Uri.fromFile(normalizedFile), Uri.fromFile(tempAudio), durMs, muxed)
+                normalizedFile.delete()
                 muxed
             }.getOrElse {
                 muxed.delete()
-                rawVideo
+                normalizedFile
             }.also {
                 tempAudio.delete()
             }
         } else {
-            rawVideo
+            normalizedFile
         }
         output = finalFile
         progress = null
@@ -189,6 +209,7 @@ fun LinkSaverScreen(
                 referer = captured.referer,
                 cookies = captured.cookies,
                 userAgent = captured.userAgent,
+                mediaKind = captured.mediaKind,
             )
         }
     }
@@ -219,6 +240,7 @@ fun LinkSaverScreen(
                         referer = extracted.referer ?: referer ?: check.url,
                         cookies = extracted.cookies ?: cookies,
                         userAgent = extracted.userAgent,
+                        mediaKind = extracted.mediaKind,
                     )
                 }
             }
@@ -304,15 +326,38 @@ fun LinkSaverScreen(
                     )
                 }
                 output?.let { file ->
-                    VideoPlayerCard(Uri.fromFile(file))
+                    val extLower = file.extension.lowercase()
+                    val isImage = extLower in setOf("jpg", "jpeg", "png", "webp", "gif")
+                    val isAudio = extLower == "m4a"
+                    if (isImage) {
+                        StudioCard {
+                            AsyncImage(
+                                model = file,
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 200.dp, max = 380.dp)
+                                    .clip(RoundedCornerShape(16.dp)),
+                            )
+                        }
+                    } else {
+                        VideoPlayerCard(Uri.fromFile(file))
+                    }
                     Button(
                         onClick = {
                             runWithStorageSavePermission {
                                 scope.launch {
                                     runCatching {
                                         withContext(Dispatchers.IO) {
-                                            val kind = if (file.extension == "m4a") SavedMediaKind.AUDIO else SavedMediaKind.VIDEO
-                                            val meta = MediaValidator.inspect(context, Uri.fromFile(file)) as? MediaValidationResult.Valid
+                                            val kind = when {
+                                                isImage -> SavedMediaKind.IMAGE
+                                                isAudio -> SavedMediaKind.AUDIO
+                                                else -> SavedMediaKind.VIDEO
+                                            }
+                                            val meta = if (!isImage) {
+                                                MediaValidator.inspect(context, Uri.fromFile(file)) as? MediaValidationResult.Valid
+                                            } else null
                                             MediaStoreSaver.save(
                                                 context, file, kind, "public_link",
                                                 durationMs = meta?.info?.durationMs,
@@ -336,12 +381,13 @@ fun LinkSaverScreen(
                             scope.launch {
                                 runCatching {
                                     val shareUri = MediaStoreSaver.prepareShareUri(context, file)
+                                    val shareMime = when {
+                                        isImage -> "image/*"
+                                        isAudio -> "audio/*"
+                                        else -> "video/*"
+                                    }
                                     AdManager.showInterstitialBeforeAction(context) {
-                                        MediaStoreSaver.shareFile(
-                                            context,
-                                            shareUri,
-                                            if (file.extension == "m4a") "audio/*" else "video/*",
-                                        )
+                                        MediaStoreSaver.shareFile(context, shareUri, shareMime)
                                     }
                                 }.onFailure { error = it.message }
                             }
@@ -349,7 +395,7 @@ fun LinkSaverScreen(
                         OutlinedButton(onClick = {
                             scope.launch {
                                 runCatching {
-                                    val ext = file.extension.ifBlank { "mp4" }
+                                    val ext = file.extension.ifBlank { if (isImage) "jpg" else "mp4" }
                                     val encrypted = com.reelkit.app.vault.runWithVaultAuth(context) {
                                         withContext(Dispatchers.IO) {
                                             File(context.filesDir, "vault/download_${System.currentTimeMillis()}.$ext.rkv").also {
@@ -365,7 +411,11 @@ fun LinkSaverScreen(
                                                 title = file.nameWithoutExtension,
                                                 uriString = Uri.fromFile(encrypted).toString(),
                                                 filePath = encrypted.absolutePath,
-                                                mediaType = if (ext == "m4a") MediaType.AUDIO else MediaType.VIDEO,
+                                                mediaType = when {
+                                                    isImage -> MediaType.IMAGE
+                                                    isAudio -> MediaType.AUDIO
+                                                    else -> MediaType.VIDEO
+                                                },
                                                 sourceTool = "public_link",
                                                 sizeBytes = file.length(),
                                                 isInVault = true,
@@ -383,7 +433,9 @@ fun LinkSaverScreen(
                         }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.lock_in_vault)) }
                     }
                     Text(stringResource(R.string.quick_handoff), style = MaterialTheme.typography.titleMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val handoffRoutes = if (isImage) {
+                        listOf("vault" to R.string.vault)
+                    } else {
                         listOf(
                             "tool/status-splitter" to R.string.status_splitter,
                             "tool/video-compressor" to R.string.video_compressor,
@@ -394,7 +446,10 @@ fun LinkSaverScreen(
                             "tool/sticker-maker" to R.string.sticker_maker,
                             "tool/voice-tools" to R.string.voice_tools,
                             "vault" to R.string.vault,
-                        ).forEach { (route, label) ->
+                        )
+                    }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        handoffRoutes.forEach { (route, label) ->
                             item {
                                 AssistChip(
                                     onClick = { scope.launch { onOpenTool(route, MediaStoreSaver.prepareShareUri(context, file)) } },
@@ -434,12 +489,18 @@ fun LinkSaverScreen(
                             scope.launch {
                                 val f = output!!
                                 val saved = persistForLibrary(context, f)
+                                val savedExt = saved.extension.lowercase()
+                                val savedType = when {
+                                    savedExt in setOf("jpg", "jpeg", "png", "webp", "gif") -> MediaType.IMAGE
+                                    savedExt == "m4a" -> MediaType.AUDIO
+                                    else -> MediaType.VIDEO
+                                }
                                 container.database.mediaDao().upsert(
                                     MediaItemEntity(
                                         title = saved.nameWithoutExtension,
                                         uriString = Uri.fromFile(saved).toString(),
                                         filePath = saved.absolutePath,
-                                        mediaType = if (saved.extension == "m4a") MediaType.AUDIO else MediaType.VIDEO,
+                                        mediaType = savedType,
                                         sourceTool = "public_link",
                                         sizeBytes = saved.length(),
                                         collectionId = collection.id,
@@ -457,12 +518,18 @@ fun LinkSaverScreen(
                     scope.launch {
                         val f = output!!
                         val saved = persistForLibrary(context, f)
+                        val savedExt = saved.extension.lowercase()
+                        val savedType = when {
+                            savedExt in setOf("jpg", "jpeg", "png", "webp", "gif") -> MediaType.IMAGE
+                            savedExt == "m4a" -> MediaType.AUDIO
+                            else -> MediaType.VIDEO
+                        }
                         container.database.mediaDao().upsert(
                             MediaItemEntity(
                                 title = saved.nameWithoutExtension,
                                 uriString = Uri.fromFile(saved).toString(),
                                 filePath = saved.absolutePath,
-                                mediaType = if (saved.extension == "m4a") MediaType.AUDIO else MediaType.VIDEO,
+                                mediaType = savedType,
                                 sourceTool = "public_link",
                                 sizeBytes = saved.length(),
                             ),

@@ -42,10 +42,51 @@ object MediaMagicValidator {
         val flv = header.size >= 3 && header[0] == 'F'.code.toByte() && header[1] == 'L'.code.toByte() && header[2] == 'V'.code.toByte()
         val mpegTs = (header.size >= 189 && (header[0].toInt() and 0xFF) == 0x47 && (header[188].toInt() and 0xFF) == 0x47) ||
             (header.size >= 197 && (header[4].toInt() and 0xFF) == 0x47 && (header[196].toInt() and 0xFF) == 0x47)
-        if (ftyp || ebml || id3 || mpegSync || ogg || riff || flac || flv || mpegTs) return true
+        val jpeg = header.size >= 3 && (header[0].toInt() and 0xFF) == 0xFF &&
+            (header[1].toInt() and 0xFF) == 0xD8 && (header[2].toInt() and 0xFF) == 0xFF
+        val png = header.size >= 8 && (header[0].toInt() and 0xFF) == 0x89 &&
+            header[1] == 0x50.toByte() && header[2] == 0x4E.toByte() && header[3] == 0x47.toByte() &&
+            header[4] == 0x0D.toByte() && header[5] == 0x0A.toByte() && header[6] == 0x1A.toByte() && header[7] == 0x0A.toByte()
+        val gif = header.size >= 6 && header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() && header[2] == 'F'.code.toByte() &&
+            header[3] == '8'.code.toByte() && (header[4] == '7'.code.toByte() || header[4] == '9'.code.toByte()) && header[5] == 'a'.code.toByte()
+        val webp = riff && header.size >= 12 &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() && header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        if (ftyp || ebml || id3 || mpegSync || ogg || riff || flac || flv || mpegTs || jpeg || png || gif || webp) return true
 
         val mime = contentType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
-        return mime.startsWith("video/") || mime.startsWith("audio/")
+        return mime.startsWith("video/") || mime.startsWith("audio/") || (mime.startsWith("image/") && mime != "image/svg+xml")
+    }
+
+    fun detectExtension(file: File, fallbackExt: String): String {
+        val header = runCatching {
+            file.inputStream().use { input ->
+                val buf = ByteArray(16)
+                val read = input.read(buf)
+                if (read > 0) buf.copyOf(read) else ByteArray(0)
+            }
+        }.getOrDefault(ByteArray(0))
+        if (header.size >= 3 && (header[0].toInt() and 0xFF) == 0xFF && (header[1].toInt() and 0xFF) == 0xD8 && (header[2].toInt() and 0xFF) == 0xFF) {
+            return "jpg"
+        }
+        if (header.size >= 8 && (header[0].toInt() and 0xFF) == 0x89 && header[1] == 0x50.toByte() && header[2] == 0x4E.toByte() && header[3] == 0x47.toByte()) {
+            return "png"
+        }
+        if (header.size >= 6 && header[0] == 'G'.code.toByte() && header[1] == 'I'.code.toByte() && header[2] == 'F'.code.toByte()) {
+            return "gif"
+        }
+        if (header.size >= 12 && header[0] == 'R'.code.toByte() && header[1] == 'I'.code.toByte() && header[2] == 'F'.code.toByte() && header[3] == 'F'.code.toByte() &&
+            header[8] == 'W'.code.toByte() && header[9] == 'E'.code.toByte() && header[10] == 'B'.code.toByte() && header[11] == 'P'.code.toByte()
+        ) {
+            return "webp"
+        }
+        if (header.size >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() && header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()) {
+            val brand = if (header.size >= 12) String(header, 8, 4, Charsets.US_ASCII).lowercase() else ""
+            return if (brand.startsWith("m4a")) "m4a" else "mp4"
+        }
+        if (header.size >= 4 && (header[0].toInt() and 0xFF) == 0x1A && (header[1].toInt() and 0xFF) == 0x45 && (header[2].toInt() and 0xFF) == 0xDF && (header[3].toInt() and 0xFF) == 0xA3) {
+            return "webm"
+        }
+        return fallbackExt
     }
 }
 

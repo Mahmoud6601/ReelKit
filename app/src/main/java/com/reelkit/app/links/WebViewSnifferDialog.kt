@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.OkHttpClient
@@ -79,6 +80,7 @@ data class CapturedMedia(
     val referer: String? = null,
     val cookies: String? = null,
     val userAgent: String? = null,
+    val mediaKind: ExtractedMediaKind = ExtractedMediaKind.VIDEO,
 )
 
 object SnifferCandidatePicker {
@@ -101,6 +103,7 @@ object SnifferCandidatePicker {
         val contentType: String? = null,
         val contentLength: Long? = null,
         val referer: String? = null,
+        val mediaKind: ExtractedMediaKind = ExtractedMediaKind.VIDEO,
     )
 
     fun isAdOrTrackerUrl(url: String): Boolean {
@@ -128,16 +131,30 @@ object SnifferCandidatePicker {
         return false
     }
 
+    fun isImageCandidate(url: String, contentType: String? = null): Boolean {
+        if (isAdOrTrackerUrl(url)) return false
+        if (PublicLinkExtractor.normalizeImageUrl(url) == null) return false
+        val lower = url.lowercase(Locale.ROOT)
+        val pathExt = lower.substringBefore('?').substringBefore('#').substringAfterLast('.', "")
+        val mime = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (pathExt in setOf("jpg", "jpeg", "png", "webp", "gif")) return true
+        if (mime.startsWith("image/") && mime != "image/svg+xml") return true
+        return "pbs.twimg.com/media/" in lower || "i.redd.it/" in lower || "i.pinimg.com/originals/" in lower
+    }
+
     fun pickBestCandidate(candidates: List<MediaCandidate>): MediaCandidate? {
         val clean = candidates.filterNot { isAdOrTrackerUrl(it.url) }
         if (clean.isEmpty()) return null
-        val largest = clean.filter { (it.contentLength ?: 0L) > 0L }.maxByOrNull { it.contentLength ?: 0L }
+        val avCandidates = clean.filter { it.mediaKind != ExtractedMediaKind.IMAGE }
+        val pool = avCandidates.ifEmpty { clean }
+        val largest = pool.filter { (it.contentLength ?: 0L) > 0L }.maxByOrNull { it.contentLength ?: 0L }
         if (largest != null) return largest
-        return clean.maxByOrNull { c ->
+        return pool.maxByOrNull { c ->
             val ext = c.url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase(Locale.ROOT)
             val mime = c.contentType?.lowercase(Locale.ROOT).orEmpty()
             when {
-                ext in setOf("mp4", "webm", "mov") || mime.startsWith("video/") || "mime_type=video" in c.url.lowercase(Locale.ROOT) -> 2
+                c.mediaKind == ExtractedMediaKind.VIDEO && (ext in setOf("mp4", "webm", "mov") || mime.startsWith("video/") || "mime_type=video" in c.url.lowercase(Locale.ROOT)) -> 3
+                c.mediaKind != ExtractedMediaKind.IMAGE -> 2
                 else -> 1
             }
         }
@@ -148,26 +165,42 @@ object SnifferCandidatePicker {
 
 private const val DOM_MEDIA_EXTRACTOR_JS = """
 (function() {
-  var urls = [];
-  var add = function(u) { if (u && typeof u === 'string' && u.indexOf('http') === 0) urls.push(u); };
+  var videos = [];
+  var images = [];
+  var addV = function(u) { if (u && typeof u === 'string' && u.indexOf('http') === 0) videos.push(u); };
+  var addI = function(u) { if (u && typeof u === 'string' && u.indexOf('http') === 0) images.push(u); };
   document.querySelectorAll('video, source').forEach(function(el) {
-    add(el.currentSrc);
-    add(el.src);
-    add(el.getAttribute('src'));
+    addV(el.currentSrc);
+    addV(el.src);
+    addV(el.getAttribute('src'));
   });
   document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"]').forEach(function(m) {
-    add(m.getAttribute('content'));
+    addV(m.getAttribute('content'));
   });
   var scripts = document.querySelectorAll('#__UNIVERSAL_DATA_FOR_REHYDRATION__, script[type="application/ld+json"]');
   scripts.forEach(function(s) {
     var t = s.textContent || '';
-    var re = /"(?:playAddr|downloadAddr|video_url|browser_native_hd_url|browser_native_sd_url|playable_url_quality_hd|playable_url|contentUrl)"\s*:\s*"([^"]+)"/g;
+    var reV = /"(?:playAddr|downloadAddr|video_url|browser_native_hd_url|browser_native_sd_url|playable_url_quality_hd|playable_url|contentUrl)"\s*:\s*"([^"]+)"/g;
     var m;
-    while ((m = re.exec(t)) !== null) {
-      add(m[1].replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&').replace(/\\\//g, '/'));
+    while ((m = reV.exec(t)) !== null) {
+      addV(m[1].replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&').replace(/\\\//g, '/'));
+    }
+    var reI = /"(?:display_url|display_src)"\s*:\s*"([^"]+)"/g;
+    while ((m = reI.exec(t)) !== null) {
+      addI(m[1].replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&').replace(/\\\//g, '/'));
     }
   });
-  return JSON.stringify(urls);
+  document.querySelectorAll('img.EmbeddedMediaImage, img').forEach(function(img) {
+    if (img.className && img.className.indexOf('EmbeddedMediaImage') >= 0) {
+      addI(img.currentSrc || img.src);
+    } else if ((img.naturalWidth || 0) >= 400 && (img.naturalHeight || 0) >= 300) {
+      addI(img.currentSrc || img.src);
+    }
+  });
+  document.querySelectorAll('meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"]').forEach(function(m) {
+    addI(m.getAttribute('content'));
+  });
+  return JSON.stringify({ videos: videos, images: images });
 })();
 """
 
@@ -218,22 +251,29 @@ fun WebViewSnifferDialog(
         if (best != null) {
             val pageRef = best.referer ?: url
             val cookies = mergeCookies(best.url, pageRef, url)
-            onCaptured(CapturedMedia(best.url, pageRef, cookies, PublicLinkExtractor.MOBILE_UA))
+            onCaptured(CapturedMedia(best.url, pageRef, cookies, PublicLinkExtractor.MOBILE_UA, best.mediaKind))
         }
     }
 
-    fun addCandidate(candidate: String, mimeHint: String?, referer: String, forceAccept: Boolean = false) {
+    fun addCandidate(
+        candidate: String,
+        mimeHint: String?,
+        referer: String,
+        forceAccept: Boolean = false,
+        kind: ExtractedMediaKind = ExtractedMediaKind.VIDEO,
+    ) {
         if (captured.get()) return
         if (PlatformPolicyGuard.check(candidate) !is LinkCheckResult.Allowed) return
-        val accepted = if (forceAccept) {
-            !SnifferCandidatePicker.isAdOrTrackerUrl(candidate) && "bytestart=" !in candidate.lowercase(Locale.ROOT)
-        } else {
-            SnifferCandidatePicker.isMediaCandidate(candidate, mimeHint)
+        val accepted = when {
+            forceAccept && kind == ExtractedMediaKind.IMAGE -> PublicLinkExtractor.normalizeImageUrl(candidate) != null && !SnifferCandidatePicker.isAdOrTrackerUrl(candidate)
+            forceAccept -> !SnifferCandidatePicker.isAdOrTrackerUrl(candidate) && "bytestart=" !in candidate.lowercase(Locale.ROOT)
+            kind == ExtractedMediaKind.IMAGE -> SnifferCandidatePicker.isImageCandidate(candidate, mimeHint)
+            else -> SnifferCandidatePicker.isMediaCandidate(candidate, mimeHint)
         }
         if (!accepted) return
         val shouldProbe = synchronized(candidates) {
             if (candidates.none { it.url == candidate }) {
-                candidates.add(SnifferCandidatePicker.MediaCandidate(candidate, mimeHint, referer = referer))
+                candidates.add(SnifferCandidatePicker.MediaCandidate(candidate, mimeHint, referer = referer, mediaKind = kind))
                 true
             } else false
         }
@@ -253,12 +293,12 @@ fun WebViewSnifferDialog(
                     }
                 }
             }
-            val sizeNow = synchronized(candidates) { candidates.size }
-            if (sizeNow >= 3) {
+            val avCount = synchronized(candidates) { candidates.count { it.mediaKind != ExtractedMediaKind.IMAGE } }
+            if (avCount >= 3) {
                 mainHandler.postDelayed({ commitBestCandidate() }, 500L)
             } else if (!windowScheduled) {
                 windowScheduled = true
-                mainHandler.postDelayed({ commitBestCandidate() }, 2_000L)
+                mainHandler.postDelayed({ commitBestCandidate() }, 2_200L)
             }
         }
     }
@@ -269,10 +309,14 @@ fun WebViewSnifferDialog(
             val innerJson = runCatching {
                 (Json.parseToJsonElement(rawResult) as? JsonPrimitive)?.contentOrNull
             }.getOrNull() ?: return@evaluateJavascript
-            val arr = runCatching { Json.parseToJsonElement(innerJson) as? JsonArray }.getOrNull() ?: return@evaluateJavascript
-            arr.forEach { el ->
+            val obj = runCatching { Json.parseToJsonElement(innerJson) as? JsonObject }.getOrNull() ?: return@evaluateJavascript
+            (obj["videos"] as? JsonArray)?.forEach { el ->
                 val found = (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
-                addCandidate(found, "video/mp4", pageUrl, forceAccept = true)
+                addCandidate(found, "video/mp4", pageUrl, forceAccept = true, kind = ExtractedMediaKind.VIDEO)
+            }
+            (obj["images"] as? JsonArray)?.forEach { el ->
+                val found = (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                addCandidate(found, "image/jpeg", pageUrl, forceAccept = true, kind = ExtractedMediaKind.IMAGE)
             }
         }
     }
@@ -379,7 +423,10 @@ fun WebViewSnifferDialog(
                                     }
                                     val accept = request?.requestHeaders?.get("Accept")
                                     val referer = request?.requestHeaders?.get("Referer") ?: url
-                                    addCandidate(candidate, accept, referer)
+                                    addCandidate(candidate, accept, referer, kind = ExtractedMediaKind.VIDEO)
+                                    if (SnifferCandidatePicker.isImageCandidate(candidate, accept)) {
+                                        addCandidate(candidate, accept, referer, kind = ExtractedMediaKind.IMAGE)
+                                    }
                                     return super.shouldInterceptRequest(view, request)
                                 }
                             }

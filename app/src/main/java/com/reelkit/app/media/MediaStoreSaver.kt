@@ -57,6 +57,7 @@ object MediaStoreSaver {
             SavedMediaKind.IMAGE -> when (ext) {
                 "png" -> "image/png"
                 "webp" -> "image/webp"
+                "gif" -> "image/gif"
                 else -> "image/jpeg"
             }
         }

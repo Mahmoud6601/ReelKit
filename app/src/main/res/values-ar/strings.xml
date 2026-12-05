@@ -30,7 +30,7 @@
     <string name="frame_grabber">استخراج لقطة</string>
     <string name="sticker_maker">صانع الملصقات</string>
     <string name="voice_tools">أدوات الصوت</string>
-    <string name="link_saver_sub">حفظ الفيديوهات من الروابط العامة المدعومة</string>
+    <string name="link_saver_sub">حفظ الفيديوهات والصور من الروابط العامة المدعومة</string>
     <string name="status_splitter_sub">تقسيم المقاطع الطويلة إلى أجزاء مناسبة للحالة</string>
     <string name="compressor_sub">تقليل حجم الملف مع الحفاظ على الجودة</string>
     <string name="audio_extractor_sub">استخراج المسارات الصوتية من الفيديو</string>
@@ -334,6 +334,6 @@
     <string name="tool_hero_choose_audio">اختر ملفاً صوتياً للبدء</string>
     <string name="tool_hero_choose_multiple_audio">اختر مقطعين صوتيين أو أكثر للدمج</string>
     <string name="link_saver_empty_title">ألصق أي رابط عام مدعوم</string>
-    <string name="link_saver_empty_hint">يدعم الروابط المباشرة والمقاطع العامة من TikTok وInstagram وReddit وX وFacebook وPinterest.</string>
+    <string name="link_saver_empty_hint">يدعم الروابط المباشرة والفيديوهات والصور العامة من TikTok وInstagram وReddit وX وFacebook وPinterest (YouTube محظور).</string>
     <string name="selected_theme">مُحدد</string>
 </resources>

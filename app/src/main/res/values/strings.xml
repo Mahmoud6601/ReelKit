@@ -30,7 +30,7 @@
     <string name="frame_grabber">Frame Grabber</string>
     <string name="sticker_maker">Sticker Maker</string>
     <string name="voice_tools">Voice Tools</string>
-    <string name="link_saver_sub">Save videos from supported public links</string>
+    <string name="link_saver_sub">Save videos and photos from supported public links</string>
     <string name="status_splitter_sub">Split long clips into status-ready parts</string>
     <string name="compressor_sub">Reduce file size while keeping quality</string>
     <string name="audio_extractor_sub">Extract audio tracks from video</string>
@@ -326,6 +326,6 @@
     <string name="tool_hero_choose_audio">Select an audio file to get started</string>
     <string name="tool_hero_choose_multiple_audio">Select two or more audio clips to merge</string>
     <string name="link_saver_empty_title">Paste any supported public link</string>
-    <string name="link_saver_empty_hint">Supports direct MP4/WebM links and public clips from TikTok, Instagram, Reddit, X, Facebook, and Pinterest.</string>
+    <string name="link_saver_empty_hint">Supports direct links and public videos or photos from TikTok, Instagram, Reddit, X, Facebook, and Pinterest (YouTube blocked).</string>
     <string name="selected_theme">Selected</string>
 </resources>

@@ -92,4 +92,31 @@ class LinkExtractorParserTest {
         assertEquals("https://video.twimg.com/high.mp4", Parser.parseTwitterJsonOrHtml(json))
         assertTrue(Parser.computeTwitterSyndicationToken("1629112594366197761").isNotBlank())
     }
+
+    @Test fun extractsPublicPhotosAcrossAllPlatformsWithoutLogin() {
+        val igEmbed = """<html><img class="EmbeddedMediaImage" src="https://instagram.fcai1-2.fna.fbcdn.net/v/photo.jpg?_nc_cat=101&amp;oe=ABC" /></html>"""
+        assertEquals(
+            "https://instagram.fcai1-2.fna.fbcdn.net/v/photo.jpg?_nc_cat=101&oe=ABC",
+            Parser.parseInstagramImageHtmlOrJson(igEmbed),
+        )
+
+        val ttSlideshow = """
+            <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">
+            {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"itemInfo":{"itemStruct":{"imagePost":{"images":[{"imageURL":{"urlList":["https://p16-sign.tiktokcdn-us.com/tos-useast5/slide1.jpeg?x=1"]}}]}}}}}}
+            </script>
+        """.trimIndent()
+        assertEquals("https://p16-sign.tiktokcdn-us.com/tos-useast5/slide1.jpeg?x=1", Parser.parseTikTokImageHtmlOrJson(ttSlideshow))
+
+        val fbPhoto = """{"viewer_image":{"height":1080,"width":1080,"uri":"https:\/\/scontent.xx.fbcdn.net\/v\/t39.30808-6\/photo.jpg?a=1\u0026b=2"}}"""
+        assertEquals("https://scontent.xx.fbcdn.net/v/t39.30808-6/photo.jpg?a=1&b=2", Parser.parseFacebookImageHtml(fbPhoto))
+
+        val twPhoto = """{"photos":[{"url":"https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg"}]}"""
+        assertEquals("https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg", Parser.parseTwitterImageJsonOrHtml(twPhoto))
+
+        val pinCssPolluted = """.btn{background:url(https://i.pinimg.com/originals/d5/3b/01/d53b014d86a6b6761bf649a0ed813c2b.png)}.x{}"""
+        assertEquals("https://i.pinimg.com/originals/d5/3b/01/d53b014d86a6b6761bf649a0ed813c2b.png", Parser.parsePinterestImageHtmlOrJson(pinCssPolluted))
+
+        val redditPhoto = """[{"data":{"children":[{"data":{"url_overridden_by_dest":"https://i.redd.it/sample123.jpg"}}]}}]"""
+        assertEquals("https://i.redd.it/sample123.jpg", Parser.parseRedditImageJsonOrHtml(redditPhoto))
+    }
 }

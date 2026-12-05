@@ -156,7 +156,7 @@ object PlatformPolicyGuard {
             rawHost == "x.com" || rawHost.endsWith(".x.com") || rawHost == "twitter.com" || rawHost.endsWith(".twitter.com") -> LinkPlatform.X_TWITTER
             rawHost == "reddit.com" || rawHost.endsWith(".reddit.com") || rawHost == "redd.it" -> LinkPlatform.REDDIT
             rawHost == "pinterest.com" || rawHost.endsWith(".pinterest.com") || rawHost == "pin.it" -> LinkPlatform.PINTEREST
-            uri.path?.substringAfterLast('.')?.lowercase() in setOf("mp4", "webm", "m4a", "mov") -> LinkPlatform.DIRECT_MEDIA
+            uri.path?.substringAfterLast('.')?.lowercase() in setOf("mp4", "webm", "m4a", "mov", "jpg", "jpeg", "png", "webp", "gif") -> LinkPlatform.DIRECT_MEDIA
             else -> LinkPlatform.OTHER_PUBLIC
         }
         return LinkCheckResult.Allowed(uri.toASCIIString(), platform)
