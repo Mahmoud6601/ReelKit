@@ -7,19 +7,25 @@ import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -28,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreVert
@@ -35,10 +42,12 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -64,9 +73,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
@@ -76,7 +89,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.reelkit.app.R
-import com.reelkit.app.ads.AdBannerSlot
 import com.reelkit.app.data.db.CollectionEntity
 import com.reelkit.app.data.db.MediaItemEntity
 import com.reelkit.app.data.db.MediaTagCrossRef
@@ -84,6 +96,8 @@ import com.reelkit.app.data.db.MediaType
 import com.reelkit.app.data.db.TagEntity
 import com.reelkit.app.di.AppContainer
 import com.reelkit.app.media.MediaStoreSaver
+import com.reelkit.app.ui.components.EmptyStateCard
+import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.StudioChoiceChip
 import com.reelkit.app.ui.components.MediaThumbnail
 import com.reelkit.app.ui.components.ReelKitTopBar
@@ -93,6 +107,7 @@ import com.reelkit.app.ui.components.localizedMediaType
 import com.reelkit.app.ui.components.localizedSourceTool
 import com.reelkit.app.ui.components.rememberVideoImageLoader
 import com.reelkit.app.ui.components.shareMimeForType
+import com.reelkit.app.ui.theme.ReelKitPalette
 import com.reelkit.app.vault.VaultCrypto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -184,87 +199,112 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
     val tags by container.database.tagDao().observeAll().collectAsStateWithLifecycle(emptyList())
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxSize()) {
             ReelKitTopBar(stringResource(R.string.library))
-            OutlinedTextField(
-                query,
-                { query = it },
-                Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(R.string.search_library)) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-            )
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { StudioChoiceChip(type == null, { typeName = null }, stringResource(R.string.filter_all)) }
-                MediaType.entries.forEach { t ->
-                    item {
-                        StudioChoiceChip(type == t, { typeName = t.name }, localizedMediaType(t))
-                    }
-                }
-            }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { StudioChoiceChip(collection == null, { collection = null }, stringResource(R.string.all_media)) }
-                items(collections, key = { it.id }) { c ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        StudioChoiceChip(
-                            collection == c.id,
-                            { collection = c.id },
-                            localizedCollectionName(c),
-                        )
-                        if (!c.isSystem) {
-                            IconButton(onClick = { editTarget = c; collectionDialog = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.collection_options))
-                            }
+            Column(
+                Modifier.weight(1f).padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    query,
+                    { query = it },
+                    Modifier.fillMaxWidth(),
+                    placeholder = { Text(stringResource(R.string.search_library)) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(18.dp),
+                )
+                FadedFilterRow {
+                    item { StudioChoiceChip(type == null, { typeName = null }, stringResource(R.string.filter_all)) }
+                    MediaType.entries.forEach { t ->
+                        item {
+                            StudioChoiceChip(type == t, { typeName = t.name }, localizedMediaType(t))
                         }
                     }
                 }
-                item {
-                    AssistChip(
-                        onClick = { editTarget = null; collectionDialog = true },
-                        label = { Text(stringResource(R.string.new_collection)) },
-                        leadingIcon = { Icon(Icons.Rounded.Add, null) },
-                    )
-                }
-            }
-            if (tags.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item { StudioChoiceChip(tag == null, { tag = null }, stringResource(R.string.filter_tags)) }
-                    items(tags) { t -> StudioChoiceChip(tag == t.name, { tag = t.name }, "#${t.name}") }
-                }
-            }
-            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (uiState.isLoading) {
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else if (items.isEmpty()) {
-                Text(stringResource(R.string.empty_library), modifier = Modifier.weight(1f).wrapContentSize())
-            } else {
-                LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(items, key = { it.id }) { item ->
-                        Card(Modifier.fillMaxWidth().clickable { selectedId = item.id }) {
-                            Row(
-                                Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                MediaThumbnail(item, imageLoader)
-                                Column(Modifier.weight(1f)) {
-                                    Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        "${localizedMediaType(item.mediaType)} · ${localizedSourceTool(item.sourceTool)}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                FadedFilterRow {
+                    item { StudioChoiceChip(collection == null, { collection = null }, stringResource(R.string.all_media)) }
+                    items(collections, key = { it.id }) { c ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StudioChoiceChip(
+                                collection == c.id,
+                                { collection = c.id },
+                                localizedCollectionName(c),
+                            )
+                            if (!c.isSystem) {
+                                IconButton(
+                                    onClick = { editTarget = c; collectionDialog = true },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.collection_options))
                                 }
-                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+                            }
+                        }
+                    }
+                    item {
+                        AssistChip(
+                            onClick = { editTarget = null; collectionDialog = true },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            label = { Text(stringResource(R.string.new_collection)) },
+                            leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                        )
+                    }
+                }
+                if (tags.isNotEmpty()) {
+                    FadedFilterRow {
+                        item { StudioChoiceChip(tag == null, { tag = null }, stringResource(R.string.filter_tags)) }
+                        items(tags) { t -> StudioChoiceChip(tag == t.name, { tag = t.name }, "#${t.name}") }
+                    }
+                }
+                message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                if (uiState.isLoading) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else if (items.isEmpty()) {
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        EmptyStateCard(
+                            title = stringResource(R.string.empty_library),
+                            detail = stringResource(R.string.empty_library_hint),
+                            icon = Icons.Rounded.VideoLibrary,
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.weight(1f),
+                        contentPadding = PaddingValues(bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(items, key = { it.id }) { item ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable { selectedId = item.id },
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
+                                elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
+                            ) {
+                                Row(
+                                    Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    MediaThumbnail(item, imageLoader)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            "${localizedMediaType(item.mediaType)} · ${localizedSourceTool(item.sourceTool)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
                 }
             }
-            AdBannerSlot()
+            FixedHeightAdBannerSlot()
         }
         SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp))
     }
@@ -374,9 +414,16 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     itemTags.forEach { t ->
                         InputChip(
-                            true,
+                            selected = true,
                             onClick = { scope.launch { container.database.tagDao().idFor(t.name)?.let { container.database.tagDao().unlink(item.id, it) } } },
-                            label = { Text("#${t.name} ×") },
+                            label = { Text("#${t.name}") },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.remove_tag),
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            },
                         )
                     }
                 }
@@ -565,6 +612,27 @@ private fun CollectionEditorDialog(
         confirmButton = { TextButton(onClick = { if (name.isNotBlank()) onSave(name.trim(), icons[iconIndex], colors[accent]) }) { Text(stringResource(R.string.save)) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+@Composable
+private fun FadedFilterRow(content: LazyListScope.() -> Unit) {
+    val bg = MaterialTheme.colorScheme.background
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val fadeColors = if (isRtl) listOf(bg, Color.Transparent) else listOf(Color.Transparent, bg)
+    Box(Modifier.fillMaxWidth()) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(end = 28.dp),
+            content = content,
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .width(28.dp)
+                .height(48.dp)
+                .background(Brush.horizontalGradient(fadeColors)),
+        )
+    }
 }
 
 internal fun toolsForLibraryMediaType(type: MediaType): List<Pair<String, Int>> = when (type) {

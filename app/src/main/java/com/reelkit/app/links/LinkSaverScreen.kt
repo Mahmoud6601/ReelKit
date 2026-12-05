@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -41,7 +44,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reelkit.app.R
-import com.reelkit.app.ads.AdBannerSlot
 import com.reelkit.app.ads.AdManager
 import com.reelkit.app.data.db.MediaItemEntity
 import com.reelkit.app.data.db.MediaType
@@ -53,6 +55,8 @@ import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.tools.Media3Export
+import com.reelkit.app.ui.components.EmptyStateCard
+import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioCard
 import com.reelkit.app.ui.components.StudioPrimaryButton
@@ -183,43 +187,72 @@ fun LinkSaverScreen(
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
+            ReelKitTopBar(stringResource(R.string.link_saver), onBack)
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                ReelKitTopBar(stringResource(R.string.link_saver), onBack)
-                Text(stringResource(R.string.link_saver_sub), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.paste_link_hint)) }, minLines = 2)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = {
-                        val clip = context.getSystemService(ClipboardManager::class.java)
-                            ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                        clip?.let { text -> url = PlatformPolicyGuard.extractFirstUrl(text) ?: text }
-                    }, modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.paste))
+                StudioCard {
+                    Text(stringResource(R.string.link_saver_sub), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.paste_link_hint)) }, minLines = 2)
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val clip = context.getSystemService(ClipboardManager::class.java)
+                                    ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                                clip?.let { text -> url = PlatformPolicyGuard.extractFirstUrl(text) ?: text }
+                            },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.paste))
+                        }
+                        OutlinedButton(
+                            onClick = { url = ""; error = null; blocked = false },
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(R.string.clear))
+                        }
                     }
-                    OutlinedButton(onClick = { url = ""; error = null; blocked = false }, modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.clear))
-                    }
+                    Spacer(Modifier.height(10.dp))
+                    StudioPrimaryButton(
+                        text = stringResource(R.string.check_fetch),
+                        onClick = { checkAndFetch(url) },
+                        enabled = url.isNotBlank() && !busy,
+                    )
                 }
-                StudioPrimaryButton(
-                    text = stringResource(R.string.check_fetch),
-                    onClick = { checkAndFetch(url) },
-                    enabled = url.isNotBlank() && !busy,
-                )
                 if (busy) {
                     StudioCard {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(stringResource(R.string.downloading))
                             LinearProgressIndicator(progress = { (progress?.percent ?: 0) / 100f }, modifier = Modifier.fillMaxWidth())
                             Text(if ((progress?.totalBytes ?: 0) > 0) "${progress!!.bytesRead / 1024} / ${progress!!.totalBytes / 1024} KB" else "${progress?.bytesRead ?: 0} B")
-                            TextButton(onClick = { job?.cancel(); busy = false }) { Text(stringResource(R.string.cancel)) }
+                            TextButton(
+                                onClick = { job?.cancel(); busy = false },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(stringResource(R.string.cancel)) }
                         }
                     }
                 }
                 error?.let {
-                    Text(it, color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!blocked && !busy && url.isNotBlank()) TextButton(onClick = { checkAndFetch(url) }) { Text(stringResource(R.string.retry)) }
+                    StudioCard {
+                        Text(it, color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!blocked && !busy && url.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(
+                                onClick = { checkAndFetch(url) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(stringResource(R.string.retry)) }
+                        }
+                    }
+                }
+                if (output == null && !busy && error == null) {
+                    EmptyStateCard(
+                        title = stringResource(R.string.link_saver_empty_title),
+                        detail = stringResource(R.string.link_saver_empty_hint),
+                        icon = Icons.Rounded.Download,
+                    )
                 }
                 output?.let { file ->
                     VideoPlayerCard(Uri.fromFile(file))
@@ -324,7 +357,7 @@ fun LinkSaverScreen(
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            AdBannerSlot()
+            FixedHeightAdBannerSlot()
         }
         SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
     }

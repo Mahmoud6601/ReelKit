@@ -1,6 +1,7 @@
 package com.reelkit.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -46,10 +50,73 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.reelkit.app.R
+import com.reelkit.app.ads.AdBannerSlot
 import com.reelkit.app.ui.theme.ReelKitPalette
+
+/** Vector-identical Compose Logo 1: bold "R" monogram whose counter space forms a play triangle. */
+@Composable
+fun ReelKitBrandMark(
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+) {
+    Canvas(modifier = modifier) {
+        val scale = minOf(size.width / 41f, size.height / 48f)
+        val ox = (size.width - 41f * scale) / 2f
+        val oy = (size.height - 48f * scale) / 2f
+        fun px(x: Float) = ox + (x - 34f) * scale
+        fun py(y: Float) = oy + (y - 30f) * scale
+
+        val path = Path().apply {
+            fillType = PathFillType.EvenOdd
+            moveTo(px(34f), py(30f))
+            lineTo(px(57f), py(30f))
+            cubicTo(px(67.5f), py(30f), px(74f), py(36.8f), px(74f), py(46.8f))
+            cubicTo(px(74f), py(54.2f), px(69.8f), py(59.7f), px(63f), py(61.6f))
+            lineTo(px(75f), py(78f))
+            lineTo(px(61.5f), py(78f))
+            lineTo(px(51.4f), py(63f))
+            lineTo(px(46f), py(63f))
+            lineTo(px(46f), py(78f))
+            lineTo(px(34f), py(78f))
+            close()
+
+            moveTo(px(46f), py(39.5f))
+            lineTo(px(62f), py(47f))
+            lineTo(px(46f), py(54.5f))
+            close()
+        }
+        drawPath(path = path, color = tint)
+    }
+}
+
+@Composable
+fun ReelKitBrandTile(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(ReelKitPalette.brandGradient),
+        contentAlignment = Alignment.Center,
+    ) {
+        ReelKitBrandMark(modifier = Modifier.size(26.dp), tint = Color.White)
+    }
+}
+
+@Composable
+fun FixedHeightAdBannerSlot(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(60.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        AdBannerSlot()
+    }
+}
 
 @Composable
 fun ReelKitTopBar(
@@ -60,7 +127,7 @@ fun ReelKitTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -68,7 +135,7 @@ fun ReelKitTopBar(
             IconButton(
                 onClick = onBack,
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f))
                     .border(
@@ -163,13 +230,91 @@ fun ToolHeroCard(
 }
 
 @Composable
+fun ToolEmptyHeroCard(
+    icon: ImageVector,
+    accent: Color,
+    headline: String,
+    subtitle: String,
+    primaryLabel: String,
+    onPrimaryClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    secondaryLabel: String? = null,
+    onSecondaryClick: (() -> Unit)? = null,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
+        elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(20.dp))
+            StudioPrimaryButton(
+                text = primaryLabel,
+                onClick = onPrimaryClick,
+                enabled = enabled,
+            )
+            if (secondaryLabel != null && onSecondaryClick != null) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onSecondaryClick,
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Text(secondaryLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun StudioChoiceChip(
     selected: Boolean,
     onClick: () -> Unit,
     label: String,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(14.dp)
     val containerColor = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -187,13 +332,13 @@ fun StudioChoiceChip(
     }
     Row(
         modifier = modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(containerColor)
             .border(1.dp, borderColor, shape)
             .semantics { this.selected = selected }
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -225,35 +370,61 @@ fun StudioPrimaryButton(
     enabled: Boolean = true,
     icon: ImageVector? = null,
 ) {
+    val shape = RoundedCornerShape(16.dp)
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = shape,
+        contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
-            disabledContentColor = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
+            disabledContainerColor = Color.Transparent,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
         ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 2.dp),
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = if (enabled) 2.dp else 0.dp,
+            pressedElevation = 1.dp,
+        ),
     ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(19.dp),
-            )
-            Spacer(Modifier.width(8.dp))
+        val boxModifier = if (enabled) {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clip(shape)
+                .background(ReelKitPalette.brandGradient)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
         }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Row(
+            modifier = boxModifier,
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(19.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -325,7 +496,7 @@ fun EmptyStateCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
@@ -354,6 +525,7 @@ fun EmptyStateCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
             )
             detail?.let {
                 Spacer(Modifier.height(4.dp))
@@ -361,6 +533,7 @@ fun EmptyStateCard(
                     text = it,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
@@ -425,7 +598,7 @@ fun StudioCard(
     accentBorder: Color? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = RoundedCornerShape(22.dp)
     val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     val border = BorderStroke(
         width = ReelKitPalette.cardBorder,

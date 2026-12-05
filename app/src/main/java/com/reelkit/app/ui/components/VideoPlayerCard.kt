@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Card
@@ -23,9 +25,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -150,7 +153,7 @@ fun VideoPlayerCard(
 
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
@@ -160,7 +163,7 @@ fun VideoPlayerCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(206.dp)
-                    .background(Color(0xFF0B0E16)),
+                    .background(ReelKitPalette.playerCanvas),
                 contentAlignment = Alignment.Center,
             ) {
                 AndroidView(
@@ -176,23 +179,51 @@ fun VideoPlayerCard(
                     modifier = Modifier.fillMaxSize(),
                 )
                 if (isBuffering && playbackError == null) {
-                    CircularProgressIndicator(color = Color.White, modifier = Modifier.size(32.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(ReelKitPalette.playerScrim),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(30.dp),
+                            strokeWidth = 3.dp,
+                        )
+                    }
                 }
                 playbackError?.let { err ->
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xCC0B0E16))
-                            .padding(16.dp),
+                            .background(ReelKitPalette.playerScrim)
+                            .padding(20.dp),
                     ) {
-                        Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = {
-                            playbackError = null
-                            player.prepare()
-                            player.play()
-                        }) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = ReelKitPalette.coralBright,
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Text(
+                            text = err,
+                            color = Color.White,
+                            style = MaterialTheme.typography.bodyMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 10.dp),
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                playbackError = null
+                                player.prepare()
+                                player.play()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                        ) {
                             Text(stringResource(R.string.retry), color = Color.White)
                         }
                     }
@@ -211,7 +242,7 @@ fun VideoPlayerCard(
                     IconButton(
                         onClick = { if (player.isPlaying) player.pause() else player.play() },
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary),
                     ) {

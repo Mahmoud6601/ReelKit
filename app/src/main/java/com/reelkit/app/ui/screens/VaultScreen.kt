@@ -611,12 +611,12 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                     )
                                     PinKeypadIcon(
                                         icon = Icons.AutoMirrored.Rounded.Backspace,
-                                        label = "⌫",
+                                        label = stringResource(R.string.backspace),
                                         onClick = { if (pin.isNotEmpty()) pin = pin.dropLast(1) },
                                     )
                                 }
                                 StudioPrimaryButton(
-                                    text = stringResource(R.string.unlock),
+                                    text = stringResource(if (isCreateFlow) R.string.vault_create_pin else R.string.unlock),
                                     enabled = !verifyingPin,
                                     onClick = {
                                         if (verifyingPin) return@StudioPrimaryButton
@@ -919,7 +919,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                 }
                 OutlinedButton(
                     onClick = { unlocked = false; opened = null },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                 ) {
                     Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(18.dp))
@@ -1087,9 +1087,9 @@ private fun VaultItem(item: MediaItemEntity, onPreview: () -> Unit, onRestore: (
         Text(item.title, style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = onPreview) { Text(stringResource(R.string.vault_preview)) }
-            TextButton(onClick = onRestore) { Text(stringResource(R.string.vault_restore)) }
-            TextButton(onClick = { confirm = true }) { Text(stringResource(R.string.delete)) }
+            TextButton(onClick = onPreview, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.vault_preview)) }
+            TextButton(onClick = onRestore, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.vault_restore)) }
+            TextButton(onClick = { confirm = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.delete)) }
         }
     }
     if (confirm) {

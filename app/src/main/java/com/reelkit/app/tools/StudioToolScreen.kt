@@ -25,6 +25,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +64,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.reelkit.app.R
-import com.reelkit.app.ads.AdBannerSlot
 import com.reelkit.app.ads.AdManager
 import com.reelkit.app.di.AppContainer
 import com.reelkit.app.media.MediaMetadataInfo
@@ -69,12 +75,15 @@ import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.service.JobArtifacts
 import com.reelkit.app.service.ProcessingJobState
+import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioCard
 import com.reelkit.app.ui.components.StudioChoiceChip
 import com.reelkit.app.ui.components.StudioPrimaryButton
+import com.reelkit.app.ui.components.ToolEmptyHeroCard
 import com.reelkit.app.ui.components.VideoPlayerCard
 import com.reelkit.app.ui.navigation.ReelKitRoute
+import com.reelkit.app.ui.theme.ReelKitPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -359,38 +368,57 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
+            val heroIcon = when (route) {
+                ReelKitRoute.StatusSplitter -> Icons.Rounded.ContentCut
+                ReelKitRoute.VideoCompressor -> Icons.Rounded.Compress
+                ReelKitRoute.AudioExtractor -> Icons.Rounded.MusicNote
+                ReelKitRoute.VerticalBlur -> Icons.Rounded.BlurOn
+                ReelKitRoute.QuickEdit -> Icons.Rounded.Edit
+                else -> Icons.Rounded.PhotoCamera
+            }
+            val heroAccent = when (route) {
+                ReelKitRoute.StatusSplitter -> ReelKitPalette.success
+                ReelKitRoute.VideoCompressor -> ReelKitPalette.violet
+                ReelKitRoute.AudioExtractor -> ReelKitPalette.cyan
+                ReelKitRoute.FrameGrabber -> ReelKitPalette.warning
+                else -> ReelKitPalette.coral
+            }
+            val heroSubtitle = stringResource(
+                when (route) {
+                    ReelKitRoute.StatusSplitter -> R.string.status_splitter_sub
+                    ReelKitRoute.VideoCompressor -> R.string.compressor_sub
+                    ReelKitRoute.AudioExtractor -> R.string.audio_extractor_sub
+                    ReelKitRoute.VerticalBlur -> R.string.vertical_blur_sub
+                    ReelKitRoute.QuickEdit -> R.string.quick_edit_sub
+                    else -> R.string.frame_grabber_sub
+                },
+            )
             ReelKitTopBar(stringResource(titleId), onBack)
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(
-                    stringResource(
-                        when (route) {
-                            ReelKitRoute.StatusSplitter -> R.string.status_splitter_sub
-                            ReelKitRoute.VideoCompressor -> R.string.compressor_sub
-                            ReelKitRoute.AudioExtractor -> R.string.audio_extractor_sub
-                            ReelKitRoute.VerticalBlur -> R.string.vertical_blur_sub
-                            ReelKitRoute.QuickEdit -> R.string.quick_edit_sub
-                            else -> R.string.frame_grabber_sub
-                        },
-                    ),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 if (uri == null) {
-                    Button(
-                        onClick = { picker.launch("video/*") },
+                    ToolEmptyHeroCard(
+                        icon = heroIcon,
+                        accent = heroAccent,
+                        headline = stringResource(
+                            if (route == ReelKitRoute.AudioExtractor) R.string.tool_hero_choose_audio_or_video
+                            else R.string.tool_hero_choose_media,
+                        ),
+                        subtitle = heroSubtitle,
+                        primaryLabel = stringResource(R.string.choose_video),
+                        onPrimaryClick = { picker.launch("video/*") },
                         enabled = !running,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                    ) { Text(stringResource(R.string.choose_video)) }
-                    if (route == ReelKitRoute.AudioExtractor) {
-                        OutlinedButton(
-                            onClick = { picker.launch("audio/*") },
-                            enabled = !running,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text(stringResource(R.string.pick_audio_or_video)) }
-                    }
+                        secondaryLabel = if (route == ReelKitRoute.AudioExtractor) stringResource(R.string.pick_audio_or_video) else null,
+                        onSecondaryClick = if (route == ReelKitRoute.AudioExtractor) { { picker.launch("audio/*") } } else null,
+                    )
+                } else {
+                    Text(
+                        heroSubtitle,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 validationError?.let { err -> StudioCard { Text(err, color = MaterialTheme.colorScheme.error) } }
                 val currentUri = uri
@@ -525,8 +553,24 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             }
                         }
                     }
+                    val primaryActionLabel = when {
+                        running -> stringResource(R.string.processing)
+                        route == ReelKitRoute.VideoCompressor -> {
+                            val plan = CompressionCalculator.calculate(currentInfo.durationMs, currentInfo.sizeBytes, currentInfo.width, currentInfo.height, preset, customMb)
+                            if (plan.targetBytes < currentInfo.sizeBytes) {
+                                "${stringResource(R.string.compress_video)} • ${"%.1f".format(currentInfo.sizeBytes / (1024f * 1024f))} MB → ~${"%.1f".format(plan.targetBytes / (1024f * 1024f))} MB"
+                            } else {
+                                stringResource(R.string.compress_video)
+                            }
+                        }
+                        route == ReelKitRoute.StatusSplitter -> {
+                            val segmentCount = StatusSplitPlanner.planSegments(currentInfo.durationMs, chunkMs).size
+                            "${stringResource(R.string.split_status)} • ${pluralStringResource(R.plurals.segment_count, segmentCount, segmentCount)}"
+                        }
+                        else -> stringResource(R.string.create_output)
+                    }
                     StudioPrimaryButton(
-                        text = stringResource(if (running) R.string.processing else R.string.create_output),
+                        text = primaryActionLabel,
                         onClick = {
                             if (Build.VERSION.SDK_INT >= 33 &&
                                 ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -714,13 +758,17 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             ringtoneMessage?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
-                    OutlinedButton(onClick = { picker.launch("video/*") }, enabled = !running, modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { picker.launch("video/*") },
+                        enabled = !running,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
                         Text(stringResource(R.string.choose_another_video))
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
             }
-            AdBannerSlot()
+            FixedHeightAdBannerSlot()
         }
         SnackbarHost(
             hostState = snackbarHostState,

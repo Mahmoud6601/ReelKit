@@ -8,7 +8,9 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -83,6 +85,24 @@ private val LightColors = lightColorScheme(
 )
 
 private val StudioTypography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+    ),
+    headlineLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 28.sp,
+        lineHeight = 34.sp,
+    ),
+    headlineMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+    ),
     headlineSmall = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.ExtraBold,
@@ -101,6 +121,12 @@ private val StudioTypography = Typography(
         fontSize = 17.sp,
         lineHeight = 23.sp,
     ),
+    titleSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 15.sp,
+        lineHeight = 20.sp,
+    ),
     bodyLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.Normal,
@@ -113,13 +139,33 @@ private val StudioTypography = Typography(
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 17.sp,
+    ),
     labelLarge = TextStyle(
         fontFamily = FontFamily.SansSerif,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+    ),
+    labelSmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+    ),
 )
+
+private val LocalIsDarkTheme = staticCompositionLocalOf { true }
 
 @Composable
 fun ReelKitTheme(themeMode: ThemeMode, content: @Composable () -> Unit) {
@@ -144,27 +190,48 @@ fun ReelKitTheme(themeMode: ThemeMode, content: @Composable () -> Unit) {
             }
         }
     }
-    MaterialTheme(
-        colorScheme = scheme,
-        typography = StudioTypography,
-        content = content,
-    )
+    CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = StudioTypography,
+            content = content,
+        )
+    }
 }
 
 object ReelKitPalette {
-    val coral = CoralLight
+    val coral: Color
+        @Composable get() = if (LocalIsDarkTheme.current) CoralDark else CoralLight
     val coralBright = CoralDark
-    val violet = VioletLight
+    val violet: Color
+        @Composable get() = if (LocalIsDarkTheme.current) VioletDark else VioletLight
     val violetBright = VioletDark
-    val cyan = CyanLight
+    val cyan: Color
+        @Composable get() = if (LocalIsDarkTheme.current) CyanDark else CyanLight
     val cyanBright = CyanDark
     val success = Success
     val warning = Warning
-    val card = ElevatedDark
+    val card: Color
+        @Composable get() = MaterialTheme.colorScheme.surface
+    val playerCanvas = Obsidian
+    val playerScrim = Obsidian.copy(alpha = 0.84f)
     val cardBorder = 1.dp
-    val cardElevation = 1.5.dp
-    val brandGradient: Brush = Brush.linearGradient(listOf(CoralLight, VioletDark))
-    val subtleGradient: Brush = Brush.horizontalGradient(
-        listOf(CoralLight.copy(alpha = 0.10f), VioletDark.copy(alpha = 0.10f)),
-    )
+    val cardElevation = 2.dp
+    val brandGradient: Brush
+        @Composable get() {
+            val dark = LocalIsDarkTheme.current
+            return Brush.linearGradient(
+                listOf(if (dark) CoralDark else CoralLight, if (dark) VioletDark else VioletLight),
+            )
+        }
+    val subtleGradient: Brush
+        @Composable get() {
+            val dark = LocalIsDarkTheme.current
+            return Brush.horizontalGradient(
+                listOf(
+                    (if (dark) CoralDark else CoralLight).copy(alpha = 0.10f),
+                    (if (dark) VioletDark else VioletLight).copy(alpha = 0.10f),
+                ),
+            )
+        }
 }

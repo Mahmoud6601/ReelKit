@@ -309,4 +309,23 @@
     <string name="mp3_unsupported_format">MP3 encoding requires a standard sample rate (got %1$dch @ %2$dHz). Export as M4A instead.</string>
     <string name="whatsapp_copy_kept">Already WhatsApp-compatible and under 15 MB; kept original quality.</string>
     <string name="not_enough_storage_space">Not enough storage space to complete this download.</string>
+    <string name="vault_create_pin">Create PIN</string>
+    <string name="backspace">Backspace</string>
+    <string name="trim_start">Start</string>
+    <string name="trim_end">End</string>
+    <string name="audiogram_tab">Audiogram</string>
+    <string name="custom_short">Custom</string>
+    <string name="business_short">Business</string>
+    <string name="move_up">Move up</string>
+    <string name="move_down">Move down</string>
+    <string name="remove_tag">Remove tag</string>
+    <string name="empty_outputs_hint">Processed videos, audio, and stickers will appear here.</string>
+    <string name="empty_library_hint">Saved creations from tools and downloads show up here.</string>
+    <string name="tool_hero_choose_media">Select a video to get started</string>
+    <string name="tool_hero_choose_audio_or_video">Select a video or audio file</string>
+    <string name="tool_hero_choose_audio">Select an audio file to get started</string>
+    <string name="tool_hero_choose_multiple_audio">Select two or more audio clips to merge</string>
+    <string name="link_saver_empty_title">Paste any supported public link</string>
+    <string name="link_saver_empty_hint">Supports direct MP4/WebM links and public clips from TikTok, Instagram, Reddit, X, Facebook, and Pinterest.</string>
+    <string name="selected_theme">Selected</string>
 </resources>

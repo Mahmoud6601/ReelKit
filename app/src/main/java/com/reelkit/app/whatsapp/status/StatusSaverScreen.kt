@@ -6,6 +6,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,13 +20,21 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -43,8 +54,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -52,7 +65,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.request.videoFrameMillis
 import com.reelkit.app.R
-import com.reelkit.app.ads.AdBannerSlot
 import com.reelkit.app.ads.AdManager
 import com.reelkit.app.data.prefs.UserPreferencesRepository
 import com.reelkit.app.media.MediaStoreSaver
@@ -60,9 +72,14 @@ import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
 import com.reelkit.app.media.rememberMediaSavePermissionGate
+import com.reelkit.app.ui.components.EmptyStateCard
+import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.ReelKitTopBar
+import com.reelkit.app.ui.components.StudioCard
+import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.VideoPlayerCard
 import com.reelkit.app.ui.components.rememberVideoImageLoader
+import com.reelkit.app.ui.theme.ReelKitPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -104,90 +121,147 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
     LaunchedEffect(source) { reload() }
 
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize()) {
             ReelKitTopBar(stringResource(R.string.status_saver), onBack)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                StatusSource.entries.forEachIndexed { i, s ->
-                    SegmentedButton(
-                        selected = s == source,
-                        onClick = { source = s },
-                        shape = SegmentedButtonDefaults.itemShape(i, StatusSource.entries.size),
-                    ) {
-                        Text(
-                            stringResource(
-                                when (s) {
-                                    StatusSource.WHATSAPP -> R.string.whatsapp
-                                    StatusSource.BUSINESS -> R.string.whatsapp_business
-                                    StatusSource.CUSTOM -> R.string.custom_folder
-                                },
-                            ),
-                        )
-                    }
-                }
-            }
-            val ready = listing as? StatusListing.Ready
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
-                    SegmentedButton(
-                        selected = !videoTab,
-                        onClick = { videoTab = false },
-                        shape = SegmentedButtonDefaults.itemShape(0, 2),
-                    ) {
-                        val count = ready?.images?.size
-                        Text(if (count != null) "${stringResource(R.string.images)} ($count)" else stringResource(R.string.images))
-                    }
-                    SegmentedButton(
-                        selected = videoTab,
-                        onClick = { videoTab = true },
-                        shape = SegmentedButtonDefaults.itemShape(1, 2),
-                    ) {
-                        val count = ready?.videos?.size
-                        Text(if (count != null) "${stringResource(R.string.videos)} ($count)" else stringResource(R.string.videos))
-                    }
-                }
-                TextButton(onClick = { scope.launch { reload() } }) { Text(stringResource(R.string.refresh)) }
-            }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            when (val data = listing) {
-                StatusListing.PermissionRequired -> Card(Modifier.weight(1f, fill = false)) {
-                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.status_permission_title), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(R.string.status_permission_detail))
-                        Button(onClick = { picker.launch(repository.pickerIntent(source)) }) {
-                            Text(stringResource(R.string.grant_folder_access))
+            Column(
+                Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    StatusSource.entries.forEachIndexed { i, s ->
+                        SegmentedButton(
+                            selected = s == source,
+                            onClick = { source = s },
+                            shape = SegmentedButtonDefaults.itemShape(i, StatusSource.entries.size),
+                        ) {
+                            Text(
+                                text = stringResource(
+                                    when (s) {
+                                        StatusSource.WHATSAPP -> R.string.whatsapp
+                                        StatusSource.BUSINESS -> R.string.business_short
+                                        StatusSource.CUSTOM -> R.string.custom_short
+                                    },
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
-                StatusListing.Empty -> Text(stringResource(R.string.status_empty), modifier = Modifier.weight(1f))
-                is StatusListing.Ready -> {
-                    val items = if (videoTab) data.videos else data.images
-                    if (items.isEmpty()) {
-                        Text(stringResource(R.string.no_items_in_tab), modifier = Modifier.weight(1f))
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(3),
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                val ready = listing as? StatusListing.Ready
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
+                        SegmentedButton(
+                            selected = !videoTab,
+                            onClick = { videoTab = false },
+                            shape = SegmentedButtonDefaults.itemShape(0, 2),
                         ) {
-                            items(items) { uri ->
-                                Card(Modifier.aspectRatio(1f).clickable { selected = uri }) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context).data(uri).videoFrameMillis(1000).crossfade(true).build(),
-                                        imageLoader = videoImageLoader,
-                                        contentDescription = null,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
+                            val count = ready?.images?.size
+                            Text(
+                                text = if (count != null) "${stringResource(R.string.images)} ($count)" else stringResource(R.string.images),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        SegmentedButton(
+                            selected = videoTab,
+                            onClick = { videoTab = true },
+                            shape = SegmentedButtonDefaults.itemShape(1, 2),
+                        ) {
+                            val count = ready?.videos?.size
+                            Text(
+                                text = if (count != null) "${stringResource(R.string.videos)} ($count)" else stringResource(R.string.videos),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { scope.launch { reload() } },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(stringResource(R.string.refresh)) }
+                }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                when (val data = listing) {
+                    StatusListing.PermissionRequired -> Box(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        StudioCard {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ReelKitPalette.success.copy(alpha = 0.14f))
+                                    .border(1.dp, ReelKitPalette.success.copy(alpha = 0.25f), RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    tint = ReelKitPalette.success,
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(stringResource(R.string.status_permission_title), style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                stringResource(R.string.status_permission_detail),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            StudioPrimaryButton(
+                                text = stringResource(R.string.grant_folder_access),
+                                onClick = { picker.launch(repository.pickerIntent(source)) },
+                            )
+                        }
+                    }
+                    StatusListing.Empty -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        EmptyStateCard(stringResource(R.string.status_empty), icon = Icons.Rounded.PhotoLibrary)
+                    }
+                    is StatusListing.Ready -> {
+                        val items = if (videoTab) data.videos else data.images
+                        if (items.isEmpty()) {
+                            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                EmptyStateCard(stringResource(R.string.no_items_in_tab), icon = Icons.Rounded.PhotoLibrary)
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(3),
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                items(items) { uri ->
+                                    Card(
+                                        modifier = Modifier.aspectRatio(1f).clickable { selected = uri },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                        border = BorderStroke(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant),
+                                    ) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context).data(uri).videoFrameMillis(1000).crossfade(true).build(),
+                                            imageLoader = videoImageLoader,
+                                            contentDescription = null,
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
-            if (listing is StatusListing.PermissionRequired) Spacer(Modifier.weight(1f))
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Spacer(Modifier.height(4.dp))
-            AdBannerSlot()
+            FixedHeightAdBannerSlot()
         }
         SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 64.dp))
     }

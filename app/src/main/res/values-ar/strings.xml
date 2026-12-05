@@ -317,4 +317,23 @@
     <string name="mp3_unsupported_format">ترميز MP3 يتطلب معدل عيّنات قياسياً (الموجود %1$d قناة عند %2$d هرتز). صدّر بصيغة M4A بدلاً من ذلك.</string>
     <string name="whatsapp_copy_kept">الفيديو متوافق مع واتساب وأقل من 15 م.ب بالفعل؛ تم الحفاظ على الجودة الأصلية.</string>
     <string name="not_enough_storage_space">لا توجد مساحة تخزين كافية لإكمال هذا التنزيل.</string>
+    <string name="vault_create_pin">إنشاء الرمز</string>
+    <string name="backspace">مسح</string>
+    <string name="trim_start">البداية</string>
+    <string name="trim_end">النهاية</string>
+    <string name="audiogram_tab">أوديوجرام</string>
+    <string name="custom_short">مخصص</string>
+    <string name="business_short">الأعمال</string>
+    <string name="move_up">تحريك لأعلى</string>
+    <string name="move_down">تحريك لأسفل</string>
+    <string name="remove_tag">إزالة الوسم</string>
+    <string name="empty_outputs_hint">ستظهر هنا الفيديوهات والصوتيات والملصقات المُعالَجة.</string>
+    <string name="empty_library_hint">تظهر هنا ملفاتك المحفوظة من الأدوات والتنزيلات.</string>
+    <string name="tool_hero_choose_media">اختر فيديو للبدء</string>
+    <string name="tool_hero_choose_audio_or_video">اختر ملف فيديو أو صوت</string>
+    <string name="tool_hero_choose_audio">اختر ملفاً صوتياً للبدء</string>
+    <string name="tool_hero_choose_multiple_audio">اختر مقطعين صوتيين أو أكثر للدمج</string>
+    <string name="link_saver_empty_title">ألصق أي رابط عام مدعوم</string>
+    <string name="link_saver_empty_hint">يدعم الروابط المباشرة والمقاطع العامة من TikTok وInstagram وReddit وX وFacebook وPinterest.</string>
+    <string name="selected_theme">مُحدد</string>
 </resources>

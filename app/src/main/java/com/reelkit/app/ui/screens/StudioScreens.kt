@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -84,6 +85,7 @@ import com.reelkit.app.di.AppContainer
 import com.reelkit.app.links.PlatformPolicyGuard
 import com.reelkit.app.ui.components.EmptyStateCard
 import com.reelkit.app.ui.components.MediaThumbnail
+import com.reelkit.app.ui.components.ReelKitBrandTile
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.SectionHeader
 import com.reelkit.app.ui.components.StudioCard
@@ -112,7 +114,7 @@ fun HomeScreen(
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item {
@@ -121,34 +123,21 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(ReelKitPalette.brandGradient),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
+                ReelKitBrandTile()
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineMedium)
                     Text(
                         stringResource(R.string.studio_subtitle),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
                 IconButton(
                     onClick = { navigate(ReelKitRoute.Settings) },
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surface)
                         .border(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant, CircleShape),
@@ -165,6 +154,7 @@ fun HomeScreen(
                     val url = clip?.let { PlatformPolicyGuard.extractFirstUrl(it) }
                     onOpenLink(url)
                 },
+                modifier = Modifier.heightIn(min = 68.dp),
                 shape = RoundedCornerShape(22.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 border = BorderStroke(1.5.dp, ReelKitPalette.brandGradient),
@@ -173,6 +163,7 @@ fun HomeScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 68.dp)
                         .background(ReelKitPalette.subtleGradient)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -180,7 +171,7 @@ fun HomeScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center,
@@ -240,14 +231,23 @@ fun HomeScreen(
                 trailing = { TextButtonLabel(stringResource(R.string.open_library)) { navigate(ReelKitRoute.Library) } },
             )
         }
-        if (recent.isEmpty()) item { EmptyStateCard(stringResource(R.string.empty_outputs)) }
-        else items(recent.take(4), key = { it.id }) { MediaRow(it, imageLoader) { navigate(ReelKitRoute.Library) } }
+        if (recent.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    title = stringResource(R.string.empty_outputs),
+                    detail = stringResource(R.string.empty_outputs_hint),
+                    icon = Icons.Rounded.VideoLibrary,
+                )
+            }
+        } else {
+            items(recent.take(4), key = { it.id }) { MediaRow(it, imageLoader) { navigate(ReelKitRoute.Library) } }
+        }
         item {
             StudioCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(stringResource(R.string.storage_cache), style = MaterialTheme.typography.titleLarge)
+                        Text(stringResource(R.string.storage_cache), style = MaterialTheme.typography.titleMedium)
                         Text(stringResource(R.string.cache_size_display, formatBytes(cacheBytes)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     TextButtonLabel(stringResource(R.string.settings)) { navigate(ReelKitRoute.Settings) }
@@ -295,19 +295,19 @@ private fun QuickAction(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 108.dp)
+                .heightIn(min = 112.dp)
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(accent.copy(alpha = 0.14f))
                     .border(1.dp, accent.copy(alpha = 0.25f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(21.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
             }
             Column {
                 Spacer(Modifier.height(10.dp))
@@ -363,7 +363,7 @@ fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
     )
     LazyColumn(
         Modifier.fillMaxSize().testTag("tools_list"),
-        contentPadding = PaddingValues(20.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item { Text(stringResource(R.string.tools), style = MaterialTheme.typography.headlineSmall) }
@@ -383,7 +383,7 @@ fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
     }
 }
 
-private data class ToolSpec(val title: Int, val subtitle: Int, val icon: ImageVector, val route: ReelKitRoute, val accent: Color = ReelKitPalette.coral)
+private data class ToolSpec(val title: Int, val subtitle: Int, val icon: ImageVector, val route: ReelKitRoute, val accent: Color)
 
 @Composable
 fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
@@ -402,7 +402,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item { ReelKitTopBar(stringResource(R.string.settings), onBack) }
@@ -518,7 +518,10 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
 
 @Composable
 private fun SettingChoice(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         RadioButton(selected, onClick = onClick)
         Text(label, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyLarge)
     }
@@ -542,7 +545,16 @@ private fun InformationDialog(
 
 @Composable
 private fun TextButtonLabel(label: String, onClick: () -> Unit) {
-    Text(label, Modifier.clickable(onClick = onClick).padding(8.dp), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    Box(
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    }
 }
 
 @Composable
