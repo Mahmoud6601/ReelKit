@@ -1,5 +1,9 @@
 ﻿package com.reelkit.app.links
 
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -10,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 
 data class DownloadProgress(val bytesRead: Long, val totalBytes: Long, val percent: Int?)
@@ -215,6 +220,75 @@ class StreamingDownloader {
                 partFile.delete()
                 throw t
             }
+        }
+    }
+}
+
+object FastMp4Muxer {
+    fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File): File {
+        outputFile.parentFile?.mkdirs()
+        outputFile.delete()
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+            val videoSrcIdx = (0 until videoExtractor.trackCount).firstOrNull {
+                videoExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: error("No video track found")
+            val audioSrcIdx = (0 until audioExtractor.trackCount).firstOrNull {
+                audioExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: error("No audio track found")
+
+            videoExtractor.selectTrack(videoSrcIdx)
+            audioExtractor.selectTrack(audioSrcIdx)
+
+            muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outVideoTrack = muxer.addTrack(videoExtractor.getTrackFormat(videoSrcIdx))
+            val outAudioTrack = muxer.addTrack(audioExtractor.getTrackFormat(audioSrcIdx))
+            muxer.start()
+
+            val buffer = ByteBuffer.allocateDirect(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            copyTrack(videoExtractor, muxer, outVideoTrack, buffer, info)
+            copyTrack(audioExtractor, muxer, outAudioTrack, buffer, info)
+            muxer.stop()
+            return outputFile
+        } catch (t: Throwable) {
+            outputFile.delete()
+            throw t
+        } finally {
+            runCatching { muxer?.release() }
+            runCatching { videoExtractor.release() }
+            runCatching { audioExtractor.release() }
+        }
+    }
+
+    private fun copyTrack(
+        extractor: MediaExtractor,
+        muxer: MediaMuxer,
+        trackIndex: Int,
+        buffer: ByteBuffer,
+        info: MediaCodec.BufferInfo,
+    ) {
+        var lastPts = -1L
+        while (true) {
+            buffer.clear()
+            val sampleSize = extractor.readSampleData(buffer, 0)
+            if (sampleSize < 0) break
+            val pts = extractor.sampleTime.coerceAtLeast(0L)
+            if (pts >= lastPts) {
+                info.offset = 0
+                info.size = sampleSize
+                info.presentationTimeUs = pts
+                val rawFlags = extractor.sampleFlags
+                @Suppress("DEPRECATION")
+                info.flags = if ((rawFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                muxer.writeSampleData(trackIndex, buffer, info)
+                lastPts = pts
+            }
+            if (!extractor.advance()) break
         }
     }
 }

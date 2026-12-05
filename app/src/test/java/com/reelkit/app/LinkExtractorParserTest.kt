@@ -1,5 +1,9 @@
 package com.reelkit.app
 
+import com.reelkit.app.links.ExtractedMediaKind
+import com.reelkit.app.links.LinkPlatform
+import com.reelkit.app.links.ProfileMediaExtractor
+import com.reelkit.app.links.ProfileSection
 import com.reelkit.app.links.PublicLinkExtractor as Parser
 import org.junit.Assert.*
 import org.junit.Test
@@ -111,12 +115,91 @@ class LinkExtractorParserTest {
         assertEquals("https://scontent.xx.fbcdn.net/v/t39.30808-6/photo.jpg?a=1&b=2", Parser.parseFacebookImageHtml(fbPhoto))
 
         val twPhoto = """{"photos":[{"url":"https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg"}]}"""
-        assertEquals("https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg", Parser.parseTwitterImageJsonOrHtml(twPhoto))
+        assertEquals("https://pbs.twimg.com/media/BhxWutnCEAAtEQ6.jpg?name=orig", Parser.parseTwitterImageJsonOrHtml(twPhoto))
 
         val pinCssPolluted = """.btn{background:url(https://i.pinimg.com/originals/d5/3b/01/d53b014d86a6b6761bf649a0ed813c2b.png)}.x{}"""
         assertEquals("https://i.pinimg.com/originals/d5/3b/01/d53b014d86a6b6761bf649a0ed813c2b.png", Parser.parsePinterestImageHtmlOrJson(pinCssPolluted))
 
         val redditPhoto = """[{"data":{"children":[{"data":{"url_overridden_by_dest":"https://i.redd.it/sample123.jpg"}}]}}]"""
         assertEquals("https://i.redd.it/sample123.jpg", Parser.parseRedditImageJsonOrHtml(redditPhoto))
+    }
+
+    @Test fun qualityLaddersPickHighestResolutionAcrossPlatforms() {
+        // Facebook DASH picks 1096x1078 + audio/mp4 even when nested "segments":[...] arrays appear inside each representation
+        val fbDash = """{"representations":[
+            {"representation_id":"1v","mime_type":"video/mp4","codecs":"av01","base_url":"https://video.fbcdn.net/720.mp4","bandwidth":150000,"width":732,"height":720,"segments":[{"start":0,"end":826}]},
+            {"representation_id":"2v","mime_type":"video/mp4","codecs":"av01","base_url":"https://video.fbcdn.net/1080.mp4","bandwidth":420000,"width":1096,"height":1078,"segments":[{"start":0,"end":826}]},
+            {"representation_id":"3a","mime_type":"audio/mp4","codecs":"mp4a.40.5","base_url":"https://video.fbcdn.net/audio.mp4","bandwidth":55000,"width":0,"height":0,"segments":[{"start":0,"end":826}]}
+        ]}"""
+        val dash = Parser.parseFacebookBestDash(fbDash)
+        assertNotNull(dash)
+        assertEquals("https://video.fbcdn.net/1080.mp4", dash!!.first)
+        assertEquals("https://video.fbcdn.net/audio.mp4", dash.second)
+        assertEquals("1080p Full HD", dash.third)
+
+        // Instagram srcset picks 1080w over 480w and 320w
+        val igSrcset = """<img class="EmbeddedMediaImage" srcset="https://cdn.test/320.jpg 320w, https://cdn.test/1080.jpg 1080w, https://cdn.test/480.jpg 480w" src="https://cdn.test/320.jpg" />"""
+        assertEquals("https://cdn.test/1080.jpg", Parser.parseInstagramImageHtmlOrJson(igSrcset))
+
+        // Twitter variants sort by pixel area (1920x1080) over 640x360
+        val twJson = """{"video_info":{"variants":[
+            {"bitrate":5000000,"content_type":"video/mp4","url":"https://video.twimg.com/ext_tw_video/1/pu/vid/640x360/low.mp4"},
+            {"bitrate":2176000,"content_type":"video/mp4","url":"https://video.twimg.com/ext_tw_video/1/pu/vid/1920x1080/fullhd.mp4"}
+        ]}}"""
+        val twBest = Parser.parseTwitterBestVideo(twJson)
+        assertEquals("https://video.twimg.com/ext_tw_video/1/pu/vid/1920x1080/fullhd.mp4", twBest?.first)
+        assertEquals("1080p Full HD", twBest?.second)
+
+        // Multi-photo tweet returns all photos upgraded to ?name=orig
+        val twMulti = """{"photos":[
+            {"url":"https://pbs.twimg.com/media/A1.jpg","width":1200,"height":1600},
+            {"url":"https://pbs.twimg.com/media/B2.jpg","width":2048,"height":1152}
+        ]}"""
+        val items = Parser.parseTwitterAllImages(twMulti)
+        assertEquals(2, items.size)
+        assertEquals("https://pbs.twimg.com/media/A1.jpg?name=orig", items[0].mediaUrl)
+        assertEquals("https://pbs.twimg.com/media/B2.jpg?name=orig", items[1].mediaUrl)
+
+        // TikTok bitrateInfo picks 1080x1920 over 540x960
+        val ttJson = """{"bitrateInfo":[
+            {"Bitrate":600000,"CodecType":"h264","PlayAddr":{"Width":540,"Height":960,"UrlList":["https://cdn.tiktok.com/540.mp4"]}},
+            {"Bitrate":1800000,"CodecType":"h264","PlayAddr":{"Width":1080,"Height":1920,"UrlList":["https://cdn.tiktok.com/1080.mp4"]}}
+        ]}"""
+        val ttBest = Parser.parseTikTokBestVideo(ttJson)
+        assertEquals("https://cdn.tiktok.com/1080.mp4", ttBest?.first)
+        assertEquals("1080p Full HD", ttBest?.second)
+    }
+
+    @Test fun profileDetectionAndExtractionSupportIgStoriesHighlightsAndTikTok() {
+        val igProf = ProfileMediaExtractor.detectProfileTarget("https://www.instagram.com/instagram/", LinkPlatform.INSTAGRAM)
+        assertEquals("instagram", igProf?.username)
+        assertEquals(ProfileSection.AVATAR, igProf?.initialSection)
+
+        val igStory = ProfileMediaExtractor.detectProfileTarget("https://www.instagram.com/stories/instagram/123/", LinkPlatform.INSTAGRAM)
+        assertEquals(ProfileSection.STORIES, igStory?.initialSection)
+
+        val igHighlight = ProfileMediaExtractor.detectProfileTarget("https://www.instagram.com/stories/highlights/17890/", LinkPlatform.INSTAGRAM)
+        assertEquals(ProfileSection.HIGHLIGHTS, igHighlight?.initialSection)
+        assertEquals("highlight:17890", igHighlight?.directHighlightId)
+
+        assertNull(ProfileMediaExtractor.detectProfileTarget("https://www.instagram.com/reel/DgRxtvDB1yD/", LinkPlatform.INSTAGRAM))
+        assertNull(ProfileMediaExtractor.detectProfileTarget("https://youtu.be/abc", LinkPlatform.INSTAGRAM))
+
+        val ttProf = ProfileMediaExtractor.detectProfileTarget("https://www.tiktok.com/@creator.name", LinkPlatform.TIKTOK)
+        assertEquals("creator.name", ttProf?.username)
+
+        val authJson = """{"data":{"user":{"id":"99","username":"alice","full_name":"Alice","profile_pic_url_hd":"https://cdn.test/hd_avatar.jpg","edge_owner_to_timeline_media":{"edges":[{"node":{"shortcode":"ABC1234","is_video":true,"display_url":"https://cdn.test/p.jpg","dimensions":{"width":1080,"height":1920}}}]}}}}"""
+        val (uid, bundle) = ProfileMediaExtractor.parseInstagramAuthProfileJson(authJson, "alice", "sessionid=xyz")
+        assertEquals("99", uid)
+        assertEquals("https://cdn.test/hd_avatar.jpg", bundle?.avatarUrl)
+        assertEquals(1, bundle?.posts?.size)
+        assertEquals(ExtractedMediaKind.VIDEO, bundle?.posts?.first()?.mediaKind)
+
+        val embedHtml = """{"full_name":"Instagram","profile_pic_url":"https:\/\/scontent.cdninstagram.com\/v\/t51\/a_s150x150.jpg","graphql_media":[{"shortcode_media":{"shortcode":"DgdXP7MBPFz","is_video":true,"dimensions":{"height":1920,"width":1080},"display_url":"https:\/\/instagram.fbcdn.net\/v\/thumb.jpg"}}]}"""
+        val pubBundle = ProfileMediaExtractor.parseInstagramPublicEmbedProfile(embedHtml, "instagram")
+        assertNotNull(pubBundle)
+        assertEquals("https://scontent.cdninstagram.com/v/t51/a_s150x150.jpg", pubBundle?.avatarUrl)
+        assertEquals(1, pubBundle?.posts?.size)
+        assertEquals("1080p Full HD", pubBundle?.posts?.first()?.qualityLabel)
     }
 }

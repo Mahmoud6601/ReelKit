@@ -334,6 +334,25 @@
     <string name="tool_hero_choose_audio">اختر ملفاً صوتياً للبدء</string>
     <string name="tool_hero_choose_multiple_audio">اختر مقطعين صوتيين أو أكثر للدمج</string>
     <string name="link_saver_empty_title">ألصق أي رابط عام مدعوم</string>
-    <string name="link_saver_empty_hint">يدعم الروابط المباشرة والفيديوهات والصور العامة من TikTok وInstagram وReddit وX وFacebook وPinterest (YouTube محظور).</string>
+    <string name="link_saver_empty_hint">يدعم الروابط المباشرة وروابط الحسابات والفيديوهات والصور العامة من TikTok وInstagram وReddit وX وFacebook وPinterest (YouTube محظور).</string>
     <string name="selected_theme">مُحدد</string>
+    <string name="profile_avatar_tab">صورة الحساب</string>
+    <string name="profile_stories_tab">الحالات / الستوريز</string>
+    <string name="profile_highlights_tab">الهايلايتس</string>
+    <string name="profile_posts_tab">المنشورات</string>
+    <string name="select_all">تحديد الكل</string>
+    <string name="clear_selection">إلغاء التحديد</string>
+    <string name="download_selected_count">تنزيل المحدد (%1$d)</string>
+    <string name="downloading_batch_progress">جارٍ التنزيل %1$d من %2$d…</string>
+    <string name="save_all_to_gallery">حفظ الكل في المعرض (%1$d)</string>
+    <string name="saved_all_to_gallery">تم حفظ %1$d عناصر في المعرض</string>
+    <string name="download_avatar">تنزيل صورة الحساب</string>
+    <string name="instagram_login_required_title">الحالات والهايلايتس تتطلب تسجيل الدخول لإنستغرام</string>
+    <string name="instagram_login_required_desc">صورة الحساب والمنشورات العامة تعمل بدون تسجيل دخول، بينما يقيد إنستغرام الحالات والهايلايتس بجلسة مسجّلة محليًا على جهازك.</string>
+    <string name="instagram_sign_in">تسجيل الدخول لإنستغرام</string>
+    <string name="instagram_sign_out">تسجيل الخروج</string>
+    <string name="no_stories_available">لا توجد حالات نشطة حاليًا.</string>
+    <string name="no_highlights_available">لا توجد هايلايتس تحت البايو.</string>
+    <string name="no_posts_available">لا توجد منشورات متاحة.</string>
+    <string name="quality_original">الجودة الأصلية</string>
 </resources>

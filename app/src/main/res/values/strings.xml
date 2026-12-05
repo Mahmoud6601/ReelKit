@@ -326,6 +326,25 @@
     <string name="tool_hero_choose_audio">Select an audio file to get started</string>
     <string name="tool_hero_choose_multiple_audio">Select two or more audio clips to merge</string>
     <string name="link_saver_empty_title">Paste any supported public link</string>
-    <string name="link_saver_empty_hint">Supports direct links and public videos or photos from TikTok, Instagram, Reddit, X, Facebook, and Pinterest (YouTube blocked).</string>
+    <string name="link_saver_empty_hint">Supports direct links, profiles, and public videos or photos from TikTok, Instagram, Reddit, X, Facebook, and Pinterest (YouTube blocked).</string>
     <string name="selected_theme">Selected</string>
+    <string name="profile_avatar_tab">Profile Photo</string>
+    <string name="profile_stories_tab">Stories</string>
+    <string name="profile_highlights_tab">Highlights</string>
+    <string name="profile_posts_tab">Posts</string>
+    <string name="select_all">Select all</string>
+    <string name="clear_selection">Clear</string>
+    <string name="download_selected_count">Download selected (%1$d)</string>
+    <string name="downloading_batch_progress">Downloading %1$d of %2$d…</string>
+    <string name="save_all_to_gallery">Save all to gallery (%1$d)</string>
+    <string name="saved_all_to_gallery">Saved %1$d items to gallery</string>
+    <string name="download_avatar">Download profile photo</string>
+    <string name="instagram_login_required_title">Instagram sign-in needed for Stories &amp; Highlights</string>
+    <string name="instagram_login_required_desc">Profile photo and public posts load without sign-in. Instagram restricts Stories and Highlights to signed-in sessions on your device.</string>
+    <string name="instagram_sign_in">Sign in to Instagram</string>
+    <string name="instagram_sign_out">Sign out</string>
+    <string name="no_stories_available">No active stories found right now.</string>
+    <string name="no_highlights_available">No highlights found under this bio.</string>
+    <string name="no_posts_available">No public posts found.</string>
+    <string name="quality_original">Original</string>
 </resources>

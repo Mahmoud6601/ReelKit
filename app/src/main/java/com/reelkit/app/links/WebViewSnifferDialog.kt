@@ -294,11 +294,11 @@ fun WebViewSnifferDialog(
                 }
             }
             val avCount = synchronized(candidates) { candidates.count { it.mediaKind != ExtractedMediaKind.IMAGE } }
-            if (avCount >= 3) {
+            if (avCount >= 4) {
                 mainHandler.postDelayed({ commitBestCandidate() }, 500L)
             } else if (!windowScheduled) {
                 windowScheduled = true
-                mainHandler.postDelayed({ commitBestCandidate() }, 2_200L)
+                mainHandler.postDelayed({ commitBestCandidate() }, 2_500L)
             }
         }
     }
