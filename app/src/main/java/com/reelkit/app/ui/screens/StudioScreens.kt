@@ -112,149 +112,152 @@ fun HomeScreen(
         value = withContext(Dispatchers.IO) { context.cacheDir.walkTopDown().sumOf { it.length() } }
     }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        item {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                ReelKitBrandTile()
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineMedium)
-                    Text(
-                        stringResource(R.string.studio_subtitle),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                IconButton(
-                    onClick = { navigate(ReelKitRoute.Settings) },
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-                ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings))
-                }
-            }
-        }
-        item {
-            Card(
-                onClick = {
-                    val clip = context.getSystemService(android.content.ClipboardManager::class.java)
-                        ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
-                    val url = clip?.let { PlatformPolicyGuard.extractFirstUrl(it) }
-                    onOpenLink(url)
-                },
-                modifier = Modifier.heightIn(min = 68.dp),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.5.dp, ReelKitPalette.brandGradient),
-                elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
-            ) {
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            item {
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 68.dp)
-                        .background(ReelKitPalette.subtleGradient)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    }
-                    Text(
-                        stringResource(R.string.quick_paste),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primary)
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                    ) {
+                    ReelKitBrandTile()
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.welcome_back), style = MaterialTheme.typography.headlineMedium)
                         Text(
-                            stringResource(R.string.paste),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            style = MaterialTheme.typography.labelLarge,
+                            stringResource(R.string.studio_subtitle),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    IconButton(
+                        onClick = { navigate(ReelKitRoute.Settings) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(ReelKitPalette.cardBorder, MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                    ) {
+                        Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.settings))
+                    }
                 }
             }
-        }
-        item {
-            SectionHeader(
-                title = stringResource(R.string.quick_actions),
-                accent = ReelKitPalette.coral,
-                trailing = { TextButtonLabel(stringResource(R.string.see_all)) { navigate(ReelKitRoute.Tools) } },
-            )
-        }
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuickAction(R.string.split_status, R.string.qa_split_sub, Icons.Rounded.ContentCut, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSplitter) }
-                    QuickAction(R.string.compress_video, R.string.qa_compress_sub, Icons.Rounded.Compress, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.VideoCompressor) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuickAction(R.string.audio_extractor, R.string.qa_audio_sub, Icons.Rounded.MusicNote, ReelKitPalette.cyan, Modifier.weight(1f)) { navigate(ReelKitRoute.AudioExtractor) }
-                    QuickAction(R.string.make_sticker, R.string.qa_sticker_sub, Icons.Rounded.AutoAwesome, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StickerMaker) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    QuickAction(R.string.status_saver, R.string.qa_status_sub, Icons.Rounded.SaveAlt, ReelKitPalette.success, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSaver) }
-                    QuickAction(R.string.vault, R.string.qa_vault_sub, Icons.Rounded.Shield, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.Vault) }
-                }
-            }
-        }
-        item {
-            SectionHeader(
-                title = stringResource(R.string.recent_outputs),
-                accent = ReelKitPalette.violet,
-                trailing = { TextButtonLabel(stringResource(R.string.open_library)) { navigate(ReelKitRoute.Library) } },
-            )
-        }
-        if (recent.isEmpty()) {
             item {
-                EmptyStateCard(
-                    title = stringResource(R.string.empty_outputs),
-                    detail = stringResource(R.string.empty_outputs_hint),
-                    icon = Icons.Rounded.VideoLibrary,
+                Card(
+                    onClick = {
+                        val clip = context.getSystemService(android.content.ClipboardManager::class.java)
+                            ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        val url = clip?.let { PlatformPolicyGuard.extractFirstUrl(it) }
+                        onOpenLink(url)
+                    },
+                    modifier = Modifier.heightIn(min = 68.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.5.dp, ReelKitPalette.brandGradient),
+                    elevation = CardDefaults.cardElevation(defaultElevation = ReelKitPalette.cardElevation),
+                ) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 68.dp)
+                            .background(ReelKitPalette.subtleGradient)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Link, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Text(
+                            stringResource(R.string.quick_paste),
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.paste),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
+                }
+            }
+            item {
+                SectionHeader(
+                    title = stringResource(R.string.quick_actions),
+                    accent = ReelKitPalette.coral,
+                    trailing = { TextButtonLabel(stringResource(R.string.see_all)) { navigate(ReelKitRoute.Tools) } },
                 )
             }
-        } else {
-            items(recent.take(4), key = { it.id }) { MediaRow(it, imageLoader) { navigate(ReelKitRoute.Library) } }
-        }
-        item {
-            StudioCard {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(stringResource(R.string.storage_cache), style = MaterialTheme.typography.titleMedium)
-                        Text(stringResource(R.string.cache_size_display, formatBytes(cacheBytes)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        QuickAction(R.string.split_status, R.string.qa_split_sub, Icons.Rounded.ContentCut, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSplitter) }
+                        QuickAction(R.string.compress_video, R.string.qa_compress_sub, Icons.Rounded.Compress, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.VideoCompressor) }
                     }
-                    TextButtonLabel(stringResource(R.string.settings)) { navigate(ReelKitRoute.Settings) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        QuickAction(R.string.audio_extractor, R.string.qa_audio_sub, Icons.Rounded.MusicNote, ReelKitPalette.cyan, Modifier.weight(1f)) { navigate(ReelKitRoute.AudioExtractor) }
+                        QuickAction(R.string.make_sticker, R.string.qa_sticker_sub, Icons.Rounded.AutoAwesome, ReelKitPalette.coral, Modifier.weight(1f)) { navigate(ReelKitRoute.StickerMaker) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        QuickAction(R.string.status_saver, R.string.qa_status_sub, Icons.Rounded.SaveAlt, ReelKitPalette.success, Modifier.weight(1f)) { navigate(ReelKitRoute.StatusSaver) }
+                        QuickAction(R.string.vault, R.string.qa_vault_sub, Icons.Rounded.Shield, ReelKitPalette.violet, Modifier.weight(1f)) { navigate(ReelKitRoute.Vault) }
+                    }
                 }
             }
+            item {
+                SectionHeader(
+                    title = stringResource(R.string.recent_outputs),
+                    accent = ReelKitPalette.violet,
+                    trailing = { TextButtonLabel(stringResource(R.string.open_library)) { navigate(ReelKitRoute.Library) } },
+                )
+            }
+            if (recent.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = stringResource(R.string.empty_outputs),
+                        detail = stringResource(R.string.empty_outputs_hint),
+                        icon = Icons.Rounded.VideoLibrary,
+                    )
+                }
+            } else {
+                items(recent.take(4), key = { it.id }) { MediaRow(it, imageLoader) { navigate(ReelKitRoute.Library) } }
+            }
+            item {
+                StudioCard {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(stringResource(R.string.storage_cache), style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.cache_size_display, formatBytes(cacheBytes)), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButtonLabel(stringResource(R.string.settings)) { navigate(ReelKitRoute.Settings) }
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(4.dp)) }
         }
-        item { Spacer(Modifier.height(4.dp)) }
+        com.reelkit.app.ui.components.FixedHeightAdBannerSlot()
     }
 }
 
@@ -361,25 +364,28 @@ fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
             ),
         ),
     )
-    LazyColumn(
-        Modifier.fillMaxSize().testTag("tools_list"),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item { Text(stringResource(R.string.tools), style = MaterialTheme.typography.headlineSmall) }
-        categories.forEach { (heading, accent, tools) ->
-            item { SectionHeader(title = stringResource(heading), accent = accent) }
-            items(tools) { tool ->
-                ToolHeroCard(
-                    title = stringResource(tool.title),
-                    subtitle = stringResource(tool.subtitle),
-                    icon = tool.icon,
-                    accent = tool.accent,
-                    modifier = Modifier.testTag("tool_card_${tool.route.path}"),
-                    onClick = { onTool(tool.route) },
-                )
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(
+            Modifier.weight(1f).testTag("tools_list"),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 36.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item { Text(stringResource(R.string.tools), style = MaterialTheme.typography.headlineSmall) }
+            categories.forEach { (heading, accent, tools) ->
+                item { SectionHeader(title = stringResource(heading), accent = accent) }
+                items(tools) { tool ->
+                    ToolHeroCard(
+                        title = stringResource(tool.title),
+                        subtitle = stringResource(tool.subtitle),
+                        icon = tool.icon,
+                        accent = tool.accent,
+                        modifier = Modifier.testTag("tool_card_${tool.route.path}"),
+                        onClick = { onTool(tool.route) },
+                    )
+                }
             }
         }
+        com.reelkit.app.ui.components.FixedHeightAdBannerSlot()
     }
 }
 

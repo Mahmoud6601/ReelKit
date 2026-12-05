@@ -6,6 +6,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AdManagerPolicyTest {
+    @Test fun serviceActionFrequencyUsesRequestedBounds() {
+        assertEquals(30_000L, AdConfig.INTERSTITIAL_COOLDOWN_MS)
+        assertEquals(5_000L, AdManager.FIRST_LAUNCH_GRACE_MS)
+        assertEquals(25, AdManager.MAX_INTERSTITIALS_PER_SESSION)
+    }
+
     @Test fun interstitialRespectsCooldownOnlineAndLoadedState() {
         val cooldown = AdConfig.INTERSTITIAL_COOLDOWN_MS
         assertTrue(AdManager.shouldShowInterstitial(nowMs = 1_000L, lastShownMs = 0L, cooldownMs = cooldown, hasLoadedAd = true, isOnline = true))

@@ -92,6 +92,12 @@ interface TagDao {
 
 @Dao
 interface StickerDao {
+    @Query("DELETE FROM sticker_items WHERE id = :id")
+    suspend fun deleteSticker(id: Long)
+
+    @Query("DELETE FROM sticker_packs WHERE identifier = :identifier")
+    suspend fun deletePack(identifier: String)
+
     @Query("SELECT * FROM sticker_packs ORDER BY createdAt DESC")
     fun packs(): Flow<List<StickerPackEntity>>
 

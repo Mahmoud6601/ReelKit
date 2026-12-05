@@ -3,6 +3,9 @@ package com.reelkit.app.whatsapp.stickers
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -66,6 +69,45 @@ object AnimatedWebPEncoder {
         } finally {
             retriever.release()
         }
+    }
+
+    fun encodeImage(context: Context, uri: Uri, output: File, tray: File, fit: Boolean = false, caption: String = ""): Result {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Could not decode image" }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) sample *= 2
+        val bitmap = context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: error("Could not decode image")
+        val rotation = runCatching {
+            context.contentResolver.openInputStream(uri)?.use {
+                when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        }.getOrDefault(0f)
+        val upright = if (rotation == 0f) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(rotation) }, true)
+        val rendered = try { render(upright, fit, caption) } finally {
+            if (upright !== bitmap) upright.recycle()
+            bitmap.recycle()
+        }
+        try {
+            encodeTrayPng(rendered, tray)
+            for (quality in listOf(80, 65, 50, 35)) {
+                val encoded = ByteArrayOutputStream().also { rendered.compress(webpFormat(), quality, it) }.toByteArray()
+                val chunks = parseChunks(encoded)
+                val bytes = mux(listOf(chunks, chunks), 500)
+                if (bytes.size <= 512_000) {
+                    output.writeBytes(bytes)
+                    return Result(output, tray, fps = 2, quality = quality)
+                }
+            }
+            error("This image cannot fit under 500 KB")
+        } finally { rendered.recycle() }
     }
 
     /** Encodes a 96x96 PNG tray icon strictly <= 50 KB as required by WhatsApp. */
@@ -316,8 +358,19 @@ class StickerPackRepository(private val context: Context, private val db: ReelKi
         }
     }
 
-    fun buildWhatsAppIntent(pack: StickerPackEntity): Pair<Intent?, String?> {
-        val packages = listOf("com.whatsapp", "com.whatsapp.w4b").filter {
+    suspend fun removeSticker(item: StickerItemEntity) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        db.stickerDao().deleteSticker(item.id)
+        File(item.uriString).delete()
+        Unit
+    }
+
+    suspend fun deletePack(identifier: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        db.stickerDao().deletePack(identifier)
+        File(context.filesDir, "stickers/$identifier").deleteRecursively()
+        Unit
+    }
+
+    fun installedWhatsAppPackages(): List<String> = listOf("com.whatsapp", "com.whatsapp.w4b").filter {
             try {
                 context.packageManager.getPackageInfo(it, 0)
                 true
@@ -325,9 +378,11 @@ class StickerPackRepository(private val context: Context, private val db: ReelKi
                 false
             }
         }
+    fun buildWhatsAppIntent(pack: StickerPackEntity, targetPackage: String? = null): Pair<Intent?, String?> {
+        val packages = installedWhatsAppPackages()
         if (packages.isEmpty()) return null to context.getString(R.string.whatsapp_missing)
         val intent = Intent("com.whatsapp.intent.action.ENABLE_STICKER_PACK")
-            .setPackage(packages.first())
+            .setPackage(targetPackage?.takeIf { it in packages } ?: packages.first())
             .putExtra("sticker_pack_id", pack.identifier)
             .putExtra("sticker_pack_authority", "${BuildConfig.APPLICATION_ID}.stickercontentprovider")
             .putExtra("sticker_pack_name", pack.name)

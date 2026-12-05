@@ -35,7 +35,7 @@ object VaultCrypto {
     private const val PREFS_ALIAS = "reelkit_vault_prefs_key"
     const val CHUNK_SIZE = 64 * 1024
     private const val TAG_BITS = 128
-    private const val AUTH_VALIDITY_SECONDS = 30
+    private const val AUTH_VALIDITY_SECONDS = 900
     private const val ENC_STRING_PREFIX = "enc1:"
     private val MAGIC_V1 = byteArrayOf(0x52, 0x4b, 0x56, 0x31) // RKV1
     private val MAGIC_V2 = byteArrayOf(0x52, 0x4b, 0x56, 0x32) // RKV2

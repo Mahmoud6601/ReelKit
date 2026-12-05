@@ -281,14 +281,17 @@ object AudiogramRenderer {
                 currentCoroutineContext().ensureActive()
                 val canvas = inputSurface.lockCanvas(null) ?: error("Audiogram encoder surface unavailable")
                 try {
-                    val t = i.toFloat() / frameCount
+                    val progressRatio = i.toFloat() / frameCount.coerceAtLeast(1)
+                    val activeBar = (progressRatio * bars.size).toInt()
                     val ms = i * 1000L / fps
                     canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
                     val base = height * 0.55f
                     bars.forEachIndexed { b, amp ->
                         val x = 40f + b * (width - 80f) / bars.size
-                        val pulse = (0.55f + 0.45f * sin(t * 6.28 + b * 0.3f)).toFloat()
+                        val sec = ms / 1000f
+                        val pulse = (0.55f + 0.45f * sin(sec * 8.5f + b * 0.45f)).toFloat()
                         val h = (amp * height * 0.18f * pulse).coerceAtLeast(4f)
+                        barPaint.color = if (b <= activeBar) 0xFFFFFFFF.toInt() else 0x80FFFFFF.toInt()
                         canvas.drawLine(x, base - h, x, base + h, barPaint)
                     }
                     canvas.drawText(displayTitle, width / 2f, 80f, titlePaint)

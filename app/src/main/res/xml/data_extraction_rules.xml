@@ -2,6 +2,8 @@
 <data-extraction-rules xmlns:android="http://schemas.android.com/apk/res/android">
     <cloud-backup>
         <exclude domain="file" path="vault" />
+        <exclude domain="file" path="library" />
+        <exclude domain="file" path="stickers" />
         <exclude domain="file" path="datastore" />
         <exclude domain="database" path="reelkit.db" />
         <exclude domain="database" path="reelkit.db-wal" />
@@ -9,6 +11,8 @@
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="vault" />
+        <exclude domain="file" path="library" />
+        <exclude domain="file" path="stickers" />
         <exclude domain="file" path="datastore" />
         <exclude domain="database" path="reelkit.db" />
         <exclude domain="database" path="reelkit.db-wal" />

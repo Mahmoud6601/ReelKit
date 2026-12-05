@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -36,6 +37,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
@@ -79,6 +84,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.reelkit.app.ui.components.rememberVideoImageLoader
 import coil.compose.AsyncImage
 import com.reelkit.app.R
 import com.reelkit.app.data.db.MediaItemEntity
@@ -157,8 +163,10 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             scope.launch {
                 runCatching {
                     runWithVaultKey { importEncrypted(context, container, picked) }
-                    if (picked.authority == MediaStore.AUTHORITY || picked.scheme == "file" || DocumentsContract.isDocumentUri(context, picked)) {
-                        deleteOriginal = picked
+                    (context as? Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
+                    val deletableMediaUri = MediaStoreSaver.resolveMediaStoreDeleteUri(context, picked)
+                    if (deletableMediaUri != null || picked.scheme == "file" || (DocumentsContract.isDocumentUri(context, picked) && picked.authority != "com.android.providers.media.documents")) {
+                        deleteOriginal = deletableMediaUri ?: picked
                     }
                     snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
                 }.onFailure { error = it.message }
@@ -202,7 +210,12 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             val incoming = queuedImport ?: return@LaunchedEffect
             queuedImport = null
             runCatching {
-                runWithVaultKey { importEncrypted(context, container, incoming) }
+                val batchFile = incoming.takeIf { it.scheme == "file" && it.path?.endsWith(".rki") == true }?.path?.let(::File)
+                    ?.takeIf { it.canonicalFile.parentFile == File(context.cacheDir, "downloads").canonicalFile }
+                val imports = if (batchFile != null) withContext(Dispatchers.IO) { batchFile.readLines().filter { it.isNotBlank() }.map(Uri::parse) } else listOf(incoming)
+                imports.forEach { source -> runWithVaultKey { importEncrypted(context, container, source) } }
+                batchFile?.delete()
+                (context as? Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
                 snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
             }.onFailure { error = it.message }
         }
@@ -216,8 +229,14 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             confirmButton = {
                 TextButton(onClick = {
                     if (Build.VERSION.SDK_INT >= 30 && uri.authority == MediaStore.AUTHORITY) {
-                        val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
-                        deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                        runCatching {
+                            val safeUri = MediaStoreSaver.resolveMediaStoreDeleteUri(context, uri) ?: error(context.getString(R.string.error_generic))
+                            val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(safeUri))
+                            deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                        }.onFailure {
+                            deleteOriginal = null
+                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_generic)) }
+                        }
                     } else {
                         scope.launch(Dispatchers.IO) {
                             runCatching {
@@ -296,19 +315,21 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (opened?.extension?.lowercase() in setOf("jpg", "jpeg", "png", "webp")) {
-                    AsyncImage(model = Uri.fromFile(opened), contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth())
-                } else {
-                    VideoPlayerCard(Uri.fromFile(opened!!), Modifier.weight(1f))
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (opened?.extension?.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif")) {
+                        AsyncImage(imageLoader = rememberVideoImageLoader(), model = Uri.fromFile(opened), contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth())
+                    } else {
+                        VideoPlayerCard(Uri.fromFile(opened!!), Modifier.weight(1f))
+                    }
+                    StudioPrimaryButton(
+                        text = stringResource(R.string.close),
+                        onClick = {
+                            opened = null
+                            scope.launch(Dispatchers.IO) { File(context.cacheDir, "vault_play").deleteRecursively() }
+                        },
+                    )
                 }
-                StudioPrimaryButton(
-                    text = stringResource(R.string.close),
-                    onClick = {
-                        opened = null
-                        scope.launch(Dispatchers.IO) { File(context.cacheDir, "vault_play").deleteRecursively() }
-                    },
-                )
             }
         }
     }
@@ -729,7 +750,9 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                     bioManager.canAuthenticate(
                                         BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK,
                                     ) == BiometricManager.BIOMETRIC_SUCCESS
-                                if (!firstSetup && stage == VaultAuthStage.PIN_ENTRY && activity != null && (strongBioAvailable || weakBioAvailable)) {
+                                val credentialAvailable = Build.VERSION.SDK_INT >= 30 && bioManager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL) == BiometricManager.BIOMETRIC_SUCCESS
+                                val supportsKeystoreAuth = Build.VERSION.SDK_INT >= 30 && (strongBioAvailable || credentialAvailable)
+                                if (!firstSetup && stage == VaultAuthStage.PIN_ENTRY && activity != null && (strongBioAvailable || weakBioAvailable || credentialAvailable)) {
                                     OutlinedButton(
                                         onClick = {
                                             biometricInProgress = true
@@ -762,9 +785,10 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                                 BiometricPrompt.PromptInfo.Builder()
                                                     .setTitle(context.getString(R.string.vault))
                                                     .setSubtitle(context.getString(R.string.vault_biometric))
-                                                    .setNegativeButtonText(context.getString(R.string.cancel))
+                                                    .apply { if (!supportsKeystoreAuth) setNegativeButtonText(context.getString(R.string.cancel)) }
                                                     .setAllowedAuthenticators(
-                                                        if (strongBioAvailable) BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                                        if (supportsKeystoreAuth) BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                                                        else if (strongBioAvailable) BiometricManager.Authenticators.BIOMETRIC_STRONG
                                                         else BiometricManager.Authenticators.BIOMETRIC_WEAK,
                                                     )
                                                     .build(),
@@ -901,6 +925,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                                             temp.delete()
                                                         }
                                                     }
+                                                    (context as? Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
                                                     snackbarHostState.showSnackbar(context.getString(R.string.restored_to_gallery))
                                                 }
                                             }.onFailure { error = it.message }
@@ -1084,7 +1109,20 @@ private fun SecurityQuestionsForm(
 private fun VaultItem(item: MediaItemEntity, onPreview: () -> Unit, onRestore: () -> Unit, onDelete: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     StudioCard {
-        Text(item.title, style = MaterialTheme.typography.titleMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                Icon(when (item.mediaType) {
+                    MediaType.VIDEO -> Icons.Rounded.PlayCircle
+                    MediaType.IMAGE -> Icons.Rounded.Image
+                    MediaType.AUDIO -> Icons.Rounded.GraphicEq
+                    MediaType.STICKER -> Icons.Rounded.EmojiEmotions
+                }, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(12.dp).size(24.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                Text("${com.reelkit.app.ui.components.localizedMediaType(item.mediaType)} · ${android.text.format.Formatter.formatFileSize(LocalContext.current, item.sizeBytes)} · ${java.text.DateFormat.getDateInstance().format(java.util.Date(item.createdAt))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = onPreview, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.vault_preview)) }
@@ -1124,10 +1162,12 @@ internal fun cleanVaultRestoredName(
 }
 
 private suspend fun importEncrypted(context: android.content.Context, container: AppContainer, uri: Uri) = withContext(Dispatchers.IO) {
-    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+    val sourceFile = uri.takeIf { it.scheme == "file" }?.path?.let(::File)
+    val name = sourceFile?.name ?: context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) cursor.getString(0) else null
     } ?: "private_media"
-    val mime = context.contentResolver.getType(uri)
+    val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
     val mediaType = when {
         mime?.startsWith("image/") == true -> MediaType.IMAGE
         mime?.startsWith("audio/") == true -> MediaType.AUDIO

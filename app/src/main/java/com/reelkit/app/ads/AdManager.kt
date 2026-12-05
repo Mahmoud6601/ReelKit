@@ -162,8 +162,8 @@ fun AdBannerSlot(modifier: Modifier = Modifier) {
 
 object AdManager {
     private const val TAG = "ReelKitAds"
-    const val MAX_INTERSTITIALS_PER_SESSION = 3
-    const val FIRST_LAUNCH_GRACE_MS = 60_000L
+    const val MAX_INTERSTITIALS_PER_SESSION = 25
+    const val FIRST_LAUNCH_GRACE_MS = 5_000L
     internal val sessionStartMs: Long = System.currentTimeMillis()
     @Volatile internal var sessionShownCount: Int = 0
     @Volatile private var preloadedInterstitial: InterstitialAd? = null

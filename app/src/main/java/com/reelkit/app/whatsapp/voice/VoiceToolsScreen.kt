@@ -40,6 +40,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -80,7 +81,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 @Composable
-fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesRepository, onBack: () -> Unit = {}) {
+fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesRepository, initialMergeUris: List<Uri> = emptyList(), onConsumeMergeUris: () -> Unit = {}, onBack: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -100,6 +101,13 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
     var mp3 by remember { mutableStateOf(false) }
     val unlocked by preferences.preferences.collectAsState(initial = null)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { input = it; result = null; message = null } }
+    LaunchedEffect(initialMergeUris) {
+        if (initialMergeUris.size >= 2) {
+            tab = 1
+            selectedAudio = initialMergeUris
+            onConsumeMergeUris()
+        }
+    }
     val multi = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) { selectedAudio = it; result = null; message = null } }
     val audioMimeTypes = remember { arrayOf("audio/*", "audio/ogg", "audio/opus", "application/ogg") }
 
@@ -396,7 +404,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 result?.let { file ->
-                    if (isVideo && file.isFile) {
+                    if (file.isFile) {
                         VideoPlayerCard(Uri.fromFile(file))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

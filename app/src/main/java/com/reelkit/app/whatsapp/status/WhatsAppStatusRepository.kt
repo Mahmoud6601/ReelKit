@@ -53,7 +53,8 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
         if (saved != null) {
             try {
                 val root = DocumentFile.fromTreeUri(context, saved.toUri()) ?: return StatusListing.PermissionRequired
-                val children = root.listFiles().filter { it.isFile && !it.name.orEmpty().equals(".nomedia", true) }
+                val targetRoot = resolveStatusRoot(root)
+                val children = targetRoot.listFiles().filter { it.isFile && !it.name.orEmpty().equals(".nomedia", true) }
                 val images = mutableListOf<Uri>()
                 val videos = mutableListOf<Uri>()
                 children.forEach { child ->
@@ -112,8 +113,31 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
         return StatusListing.PermissionRequired
     }
 
+    internal fun findNestedChildCaseInsensitive(dir: DocumentFile, name: String): DocumentFile? =
+        dir.listFiles().firstOrNull { it.isDirectory && it.name.equals(name, ignoreCase = true) }
+
+    private fun resolveStatusRoot(treeRoot: DocumentFile): DocumentFile {
+        if (treeRoot.name.equals(".Statuses", ignoreCase = true)) return treeRoot
+        return resolveNestedStatusRoot(treeRoot) { dir, name -> findNestedChildCaseInsensitive(dir, name) }
+    }
+
     private companion object {
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
         val VIDEO_EXTENSIONS = setOf("mp4", "3gp", "mkv", "webm")
     }
+}
+
+internal fun <T> resolveNestedStatusRoot(root: T, child: (T, String) -> T?): T {
+    val paths = listOf(
+        listOf(".Statuses"), listOf("Media", ".Statuses"),
+        listOf("WhatsApp", "Media", ".Statuses"), listOf("WhatsApp Business", "Media", ".Statuses"),
+        listOf("com.whatsapp", "WhatsApp", "Media", ".Statuses"),
+        listOf("com.whatsapp.w4b", "WhatsApp Business", "Media", ".Statuses"),
+    )
+    for (path in paths) {
+        var current: T? = root
+        for (name in path) current = current?.let { child(it, name) }
+        if (current != null) return current
+    }
+    return root
 }

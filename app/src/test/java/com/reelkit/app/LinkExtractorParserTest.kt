@@ -68,6 +68,7 @@ class LinkExtractorParserTest {
 
         assertEquals(
             listOf(
+                "https://www.instagram.com/reel/DgRxtvDB1yD/",
                 "https://www.instagram.com/reel/DgRxtvDB1yD/embed/captioned/",
                 "https://www.instagram.com/p/DgRxtvDB1yD/embed/captioned/",
                 "https://www.instagram.com/reel/DgRxtvDB1yD/?igsh=abc",
@@ -131,7 +132,7 @@ class LinkExtractorParserTest {
             {"representation_id":"2v","mime_type":"video/mp4","codecs":"av01","base_url":"https://video.fbcdn.net/1080.mp4","bandwidth":420000,"width":1096,"height":1078,"segments":[{"start":0,"end":826}]},
             {"representation_id":"3a","mime_type":"audio/mp4","codecs":"mp4a.40.5","base_url":"https://video.fbcdn.net/audio.mp4","bandwidth":55000,"width":0,"height":0,"segments":[{"start":0,"end":826}]}
         ]}"""
-        val dash = Parser.parseFacebookBestDash(fbDash)
+        val dash = Parser.parseFacebookBestDash(fbDash, sdkInt = 34)
         assertNotNull(dash)
         assertEquals("https://video.fbcdn.net/1080.mp4", dash!!.first)
         assertEquals("https://video.fbcdn.net/audio.mp4", dash.second)
@@ -201,5 +202,103 @@ class LinkExtractorParserTest {
         assertEquals("https://scontent.cdninstagram.com/v/t51/a_s150x150.jpg", pubBundle?.avatarUrl)
         assertEquals(1, pubBundle?.posts?.size)
         assertEquals("1080p Full HD", pubBundle?.posts?.first()?.qualityLabel)
+    }
+
+    @Test fun doubleEscapesDoNotLeaveBackslashesInSignedUrls() {
+        assertEquals("https://cdn.test/v.mp4?a=1&b=2/c=d?q=%<>" , Parser.unescapeUrl("""https:\\/\\/cdn.test/v.mp4?a=1\\u0026b=2\\u002Fc\\u003Dd\\u003Fq\\u003D\\u0025\\u003C\\u003E"""))
+    }
+
+    @Test fun contextJsonAndDataSjsCarryInstagramDash() {
+        val manifest = """<MPD><Period><AdaptationSet mimeType="video/mp4"><Representation codecs="avc1.640028" width="1080" height="1920" bandwidth="5000000"><BaseURL>https://cdn.test/1080.mp4?a=1&amp;b=2</BaseURL></Representation><Representation codecs="vp09" width="2160" height="3840"><BaseURL>https://cdn.test/vp9.mp4</BaseURL></Representation></AdaptationSet><AdaptationSet mimeType="audio/mp4"><Representation codecs="mp4a.40.42" bandwidth="256000"><BaseURL>https://cdn.test/xhe.m4a</BaseURL></Representation><Representation codecs="mp4a.40.2" bandwidth="128000"><BaseURL>https://cdn.test/aac.m4a</BaseURL></Representation></AdaptationSet></Period></MPD>"""
+        val payload = kotlinx.serialization.json.buildJsonObject { put("video_dash_manifest", kotlinx.serialization.json.JsonPrimitive(manifest)) }.toString()
+        val wrapped = kotlinx.serialization.json.buildJsonObject { put("contextJSON", kotlinx.serialization.json.JsonPrimitive(payload)) }
+        val body = "<script type=\"application/json\" data-sjs>$wrapped</script>"
+        val dash = Parser.parseFacebookBestDash(body)
+        assertEquals("https://cdn.test/1080.mp4?a=1&b=2", dash?.first)
+        assertEquals("https://cdn.test/aac.m4a", dash?.second)
+        assertEquals("1080p Full HD", dash?.third)
+    }
+
+    @Test fun instagramV1CarouselUsesOriginalImagesAndHighestVideoType() {
+        val body = """<script type="application/json" data-sjs>{"items":[{"carousel_media":[{"image_versions2":{"candidates":[{"width":150,"height":150,"url":"https://cdn.test/small.jpg"},{"width":2000,"height":3000,"url":"https://cdn.test/original.jpg"}]}},{"video_versions":[{"type":102,"url":"https://cdn.test/low.mp4"},{"type":101,"url":"https://cdn.test/high.mp4"},{"type":103,"url":"https://cdn.test/mid.mp4"}]}]}]}</script>"""
+        val items = Parser.parseInstagramCarouselItems(body, "sessionid=test")
+        assertEquals(2, items.size)
+        assertEquals("https://cdn.test/original.jpg", items[0].mediaUrl)
+        assertEquals("https://cdn.test/high.mp4", items[1].mediaUrl)
+        assertEquals(ExtractedMediaKind.VIDEO, items[1].mediaKind)
+    }
+
+    @Test fun gatedVideoPathsRequireSnifferInsteadOfThumbnail() {
+        listOf("/reel/abc", "/reels/abc", "/tv/abc", "/video/1", "/videos/1", "/watch?v=1", "/share/v/1", "/share/r/1").forEach {
+            assertTrue(it, Parser.isDefinitelyVideoUrl("https://www.facebook.com$it", LinkPlatform.FACEBOOK))
+        }
+        assertTrue(Parser.isDefinitelyVideoUrl("https://fb.watch/abc", LinkPlatform.FACEBOOK))
+        assertTrue(Parser.isDefinitelyVideoUrl("https://v.redd.it/abc", LinkPlatform.REDDIT))
+        assertFalse(Parser.isDefinitelyVideoUrl("https://instagram.com/p/abc", LinkPlatform.INSTAGRAM))
+    }
+
+    @Test fun tiktokMissingDimensionsInferGearBeforeCodecPreference() {
+        val body = """{"bitrateInfo":[{"GearName":"normal_540_h264","Bitrate":9000000,"CodecType":"h264","PlayAddr":{"Width":0,"Height":0,"UrlList":["https://cdn.test/540.mp4"]}},{"GearName":"normal_1080_h265","Bitrate":1000000,"CodecType":"hevc","PlayAddr":{"UrlList":["https://cdn.test/1080.mp4"]}}]}"""
+        assertEquals("https://cdn.test/1080.mp4" to "1080p Full HD", Parser.parseTikTokBestVideo(body))
+    }
+
+    @Test fun allPlatformProfilesExcludePostAndServicePaths() {
+        val profiles = mapOf(LinkPlatform.INSTAGRAM to "https://instagram.com/alice/reels/", LinkPlatform.TIKTOK to "https://tiktok.com/@alice", LinkPlatform.X_TWITTER to "https://x.com/alice", LinkPlatform.REDDIT to "https://reddit.com/u/alice", LinkPlatform.PINTEREST to "https://pinterest.com/alice/", LinkPlatform.FACEBOOK to "https://facebook.com/alice")
+        profiles.forEach { (platform, url) -> assertEquals(url, "alice", ProfileMediaExtractor.detectProfileTarget(url, platform)?.username) }
+        mapOf(LinkPlatform.X_TWITTER to listOf("i", "explore", "home", "search", "hashtag", "alice/status/123"), LinkPlatform.REDDIT to listOf("r/pics", "comments/1", "s/1"), LinkPlatform.PINTEREST to listOf("pin/1", "search", "ideas"), LinkPlatform.FACEBOOK to listOf("share/1", "reels", "watch", "videos", "groups", "story.php")).forEach { (platform, paths) ->
+            paths.forEach { path -> val host = profiles.getValue(platform).substringBefore("/alice").substringBefore("/u/"); assertNull(path, ProfileMediaExtractor.detectProfileTarget("$host/$path", platform)) }
+        }
+        assertNotNull(ProfileMediaExtractor.detectProfileTarget("https://instagram.com/alice/tagged/", LinkPlatform.INSTAGRAM))
+        val target = ProfileMediaExtractor.detectProfileTarget("https://instagram.com/stories/highlights/123/", LinkPlatform.INSTAGRAM)!!
+        val bundle = ProfileMediaExtractor.unauthenticatedHighlight(target)!!
+        assertEquals("highlight:123", bundle.directHighlightId)
+        assertTrue(bundle.storiesRequireLogin && bundle.highlightsRequireLogin)
+        assertFalse(bundle.isLoggedIn)
+    }
+
+    @Test fun muxerPreservesBFramesAndRejectsDuplicateAudioTimestamps() {
+        val muxer = com.reelkit.app.links.FastMp4Muxer
+        assertTrue(muxer.shouldWriteSample(100, 1000, 3000, true))
+        assertTrue(muxer.shouldWriteSample(100, 3000, 3000, true))
+        assertFalse(muxer.shouldWriteSample(100, 3000, 3000, false))
+        assertFalse(muxer.shouldWriteSample(100, -1, 3000, true))
+        assertFalse(muxer.shouldWriteSample(0, 4000, 3000, true))
+        assertTrue(muxer.shouldWriteSample(100, 4000, 3000, false))
+    }
+
+    @Test fun photoPickerAndCollectionUrisCannotBecomeDeleteRequests() {
+        val saver = com.reelkit.app.media.MediaStoreSaver
+        listOf("/picker/0/com.android.providers.media.photopicker/media/123", "/external/images/media", "/external/images/media/not-an-id", "/external/images/media/1/2").forEach { assertFalse(saver.isDirectMediaStoreItem("media", it)) }
+        assertFalse(saver.isDirectMediaStoreItem("other.provider", "/external/images/media/123"))
+        assertTrue(saver.isDirectMediaStoreItem("media", "/external/images/media/123"))
+        assertTrue(saver.isDirectMediaStoreItem("media", "/external_primary/video/media/456"))
+        assertTrue(saver.isDirectMediaStoreItem("media", "/external/audio/media/789"))
+    }
+
+    @Test fun redditGalleryAndTwitterMixedMediaPreserveAllItems() {
+        val reddit = """{"is_gallery":true,"gallery_data":{"items":[{"media_id":"a"},{"media_id":"b"}]},"media_metadata":{"a":{"s":{"u":"https://i.redd.it/a.jpg?a=1&amp;b=2"}},"b":{"s":{"mp4":"https://v.redd.it/b.mp4"}}}}"""
+        assertEquals(2, Parser.parseSupplementalItems(reddit, LinkPlatform.REDDIT).size)
+        val twitter = """{"media_extended":[{"type":"image","url":"https://pbs.twimg.com/media/a.jpg"},{"type":"video","url":"https://video.twimg.com/b.mp4","size":{"width":1920,"height":1080}}]}"""
+        val items = Parser.parseSupplementalItems(twitter, LinkPlatform.X_TWITTER)
+        assertEquals(2, items.size)
+        assertTrue(items[0].mediaUrl.contains("name=orig"))
+        assertEquals("1080p Full HD", items[1].qualityLabel)
+    }
+
+    @Test fun dashAv1RequiresApi34AndNoCompatibleHdStream() {
+        val av1 = """{"representations":[{"mime_type":"video/mp4","codecs":"av01","width":2160,"height":3840,"base_url":"https://cdn.test/av1.mp4"}]}"""
+        assertNull(Parser.parseFacebookBestDash(av1, sdkInt = 33))
+        assertEquals("https://cdn.test/av1.mp4", Parser.parseFacebookBestDash(av1, sdkInt = 34)?.first)
+        val compatible = av1.replace("}]}", """},{"mime_type":"video/mp4","codecs":"avc1.640028","width":720,"height":1280,"base_url":"https://cdn.test/avc.mp4"}]}""")
+        assertEquals("https://cdn.test/avc.mp4", Parser.parseFacebookBestDash(compatible, sdkInt = 34)?.first)
+    }
+
+    @Test fun snifferPrefersHdPriorityWhenCdnOmitsLength() {
+        val picker = com.reelkit.app.links.SnifferCandidatePicker
+        val low = com.reelkit.app.links.SnifferCandidatePicker.MediaCandidate("https://cdn.test/sd.mp4", priority = 10)
+        val high = com.reelkit.app.links.SnifferCandidatePicker.MediaCandidate("https://cdn.test/hd.mp4", priority = 100)
+        assertEquals(high.url, picker.pickBest(listOf(low, high)))
+        assertEquals(high.url, picker.pickBest(listOf(high, low)))
+        assertEquals(low.url, picker.pickBest(listOf(high, low.copy(contentLength = 2000))))
     }
 }

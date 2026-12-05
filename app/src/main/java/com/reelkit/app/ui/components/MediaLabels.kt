@@ -21,6 +21,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import coil.ImageLoader
+import android.os.Build
+import coil.decode.ImageDecoderDecoder
+import coil.decode.GifDecoder
 import coil.compose.AsyncImage
 import coil.decode.VideoFrameDecoder
 import coil.request.ImageRequest
@@ -69,7 +72,10 @@ fun rememberVideoImageLoader(): ImageLoader {
     val context = LocalContext.current
     val loader = remember(context) {
         ImageLoader.Builder(context)
-            .components { add(VideoFrameDecoder.Factory()) }
+            .components {
+                add(VideoFrameDecoder.Factory())
+                if (Build.VERSION.SDK_INT >= 28) add(ImageDecoderDecoder.Factory()) else add(GifDecoder.Factory())
+            }
             .build()
     }
     DisposableEffect(loader) {

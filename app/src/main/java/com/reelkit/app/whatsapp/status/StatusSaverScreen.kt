@@ -13,6 +13,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -44,6 +45,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -186,6 +188,9 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                         onClick = { scope.launch { reload() } },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text(stringResource(R.string.refresh)) }
+                    if (listing !is StatusListing.PermissionRequired) {
+                        TextButton(onClick = { picker.launch(repository.pickerIntent(source)) }) { Text(stringResource(R.string.change_folder)) }
+                    }
                 }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 when (val data = listing) {
@@ -224,8 +229,9 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                             )
                         }
                     }
-                    StatusListing.Empty -> Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    StatusListing.Empty -> Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center) {
                         EmptyStateCard(stringResource(R.string.status_empty), icon = Icons.Rounded.PhotoLibrary)
+                        OutlinedButton(onClick = { picker.launch(repository.pickerIntent(source)) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.change_folder_full)) }
                     }
                     is StatusListing.Ready -> {
                         val items = if (videoTab) data.videos else data.images
@@ -268,78 +274,80 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
 
     selected?.let { uri ->
         Dialog(onDismissRequest = { selected = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ReelKitTopBar(stringResource(R.string.status_saver), onBack = { selected = null })
-                if (videoTab) {
-                    VideoPlayerCard(uri, Modifier.weight(1f))
-                } else {
-                    AsyncImage(model = uri, imageLoader = videoImageLoader, contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth())
-                }
-                Button(
-                    onClick = {
-                        runWithStorageSavePermission {
+            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ReelKitTopBar(stringResource(R.string.status_saver), onBack = { selected = null })
+                    if (videoTab) {
+                        VideoPlayerCard(uri, Modifier.weight(1f))
+                    } else {
+                        AsyncImage(model = uri, imageLoader = videoImageLoader, contentDescription = null, modifier = Modifier.weight(1f).fillMaxWidth())
+                    }
+                    Button(
+                        onClick = {
+                            runWithStorageSavePermission {
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            val temp = copyUri(context, uri)
+                                            try {
+                                                val meta = if (videoTab) MediaValidator.inspect(context, Uri.fromFile(temp)) as? MediaValidationResult.Valid else null
+                                                MediaStoreSaver.save(
+                                                    context,
+                                                    temp,
+                                                    if (videoTab) SavedMediaKind.VIDEO else SavedMediaKind.IMAGE,
+                                                    "status_saver",
+                                                    durationMs = meta?.info?.durationMs,
+                                                    width = meta?.info?.width,
+                                                    height = meta?.info?.height,
+                                                )
+                                            } finally {
+                                                temp.delete()
+                                            }
+                                        }
+                                        selected = null
+                                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                        snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
+                                    }.onFailure { error = it.message }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.save_to_gallery)) }
+                    OutlinedButton(
+                        onClick = {
                             scope.launch {
                                 runCatching {
-                                    withContext(Dispatchers.IO) {
-                                        val temp = copyUri(context, uri)
-                                        try {
-                                            val meta = if (videoTab) MediaValidator.inspect(context, Uri.fromFile(temp)) as? MediaValidationResult.Valid else null
-                                            MediaStoreSaver.save(
-                                                context,
-                                                temp,
-                                                if (videoTab) SavedMediaKind.VIDEO else SavedMediaKind.IMAGE,
-                                                "status_saver",
-                                                durationMs = meta?.info?.durationMs,
-                                                width = meta?.info?.width,
-                                                height = meta?.info?.height,
-                                            )
-                                        } finally {
-                                            temp.delete()
-                                        }
+                                    val file = withContext(Dispatchers.IO) { copyUri(context, uri) }
+                                    val shareUri = MediaStoreSaver.prepareShareUri(context, file)
+                                    AdManager.showInterstitialBeforeAction(context) {
+                                        MediaStoreSaver.shareFile(context, shareUri, if (videoTab) "video/*" else "image/*")
                                     }
-                                    selected = null
-                                    (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
-                                    snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
                                 }.onFailure { error = it.message }
                             }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(stringResource(R.string.share)) }
+                    Text(stringResource(R.string.open_in_tool), style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val handoffOptions = if (videoTab) {
+                            listOf(
+                                R.string.split_status to "tool/status-splitter",
+                                R.string.compress_video to "tool/video-compressor",
+                                R.string.audio_extractor to "tool/audio-extractor",
+                                R.string.vertical_blur to "tool/vertical-blur",
+                                R.string.quick_edit to "tool/quick-edit",
+                                R.string.frame_grabber to "tool/frame-grabber",
+                                R.string.make_sticker to "tool/sticker-maker",
+                                R.string.voice_tools to "tool/voice-tools",
+                                R.string.vault to "vault",
+                            )
+                        } else {
+                            listOf(R.string.vault to "vault")
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.save_to_gallery)) }
-                OutlinedButton(
-                    onClick = {
-                        scope.launch {
-                            runCatching {
-                                val file = withContext(Dispatchers.IO) { copyUri(context, uri) }
-                                val shareUri = MediaStoreSaver.prepareShareUri(context, file)
-                                AdManager.showInterstitialBeforeAction(context) {
-                                    MediaStoreSaver.shareFile(context, shareUri, if (videoTab) "video/*" else "image/*")
-                                }
-                            }.onFailure { error = it.message }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(stringResource(R.string.share)) }
-                Text(stringResource(R.string.open_in_tool), style = MaterialTheme.typography.titleMedium)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val handoffOptions = if (videoTab) {
-                        listOf(
-                            R.string.split_status to "tool/status-splitter",
-                            R.string.compress_video to "tool/video-compressor",
-                            R.string.audio_extractor to "tool/audio-extractor",
-                            R.string.vertical_blur to "tool/vertical-blur",
-                            R.string.quick_edit to "tool/quick-edit",
-                            R.string.frame_grabber to "tool/frame-grabber",
-                            R.string.make_sticker to "tool/sticker-maker",
-                            R.string.voice_tools to "tool/voice-tools",
-                            R.string.vault to "vault",
-                        )
-                    } else {
-                        listOf(R.string.vault to "vault")
-                    }
-                    handoffOptions.forEach { (label, route) ->
-                        TextButton(onClick = { selected = null; onOpenTool(route, uri) }) {
-                            Text(stringResource(label))
+                        handoffOptions.forEach { (label, route) ->
+                            TextButton(onClick = { scope.launch { AdManager.showInterstitialBeforeAction(context) { selected = null; onOpenTool(route, uri) } } }) {
+                                Text(stringResource(label))
+                            }
                         }
                     }
                 }

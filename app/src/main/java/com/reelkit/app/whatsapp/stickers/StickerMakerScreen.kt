@@ -1,6 +1,13 @@
 package com.reelkit.app.whatsapp.stickers
 
 import android.app.Activity
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.mutableIntStateOf
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.reelkit.app.ui.components.rememberVideoImageLoader
 import coil.compose.AsyncImage
 import com.reelkit.app.R
 import com.reelkit.app.ads.AdManager
@@ -76,6 +84,7 @@ import java.io.File
 @Composable
 fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () -> Unit = {}) {
     val context = LocalContext.current
+    val videoImageLoader = rememberVideoImageLoader()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
@@ -91,12 +100,15 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
     var result by remember { mutableStateOf<AnimatedWebPEncoder.Result?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
+    var isImageInput by remember(video) { mutableStateOf(false) }
+    var seekTrigger by remember { mutableIntStateOf(0) }
     var durationMs by remember { mutableLongStateOf(5_000L) }
     var startMs by remember { mutableLongStateOf(0L) }
     var endMs by remember { mutableLongStateOf(3_000L) }
     val itemsFlow = remember(pack?.identifier) { pack?.let { repository.items(it.identifier) } ?: flowOf(emptyList()) }
     val items by itemsFlow.collectAsState(initial = emptyList())
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { video = it; result = null } }
+    val pickerImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { video = it; result = null } }
     val whatsappLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { activityResult ->
         val resText = if (activityResult.resultCode == Activity.RESULT_OK) R.string.pack_sent_whatsapp else R.string.pack_cancelled_whatsapp
         scope.launch { snackbarHostState.showSnackbar(context.getString(resText)) }
@@ -104,11 +116,20 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
 
     LaunchedEffect(video) {
         video?.let { uri ->
-            durationMs = withContext(Dispatchers.IO) {
+            isImageInput = withContext(Dispatchers.IO) {
+                context.contentResolver.getType(uri)?.startsWith("image/") == true || runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    bounds.outWidth > 0
+                }.getOrDefault(false)
+            }
+            durationMs = if (isImageInput) 1_000L else withContext(Dispatchers.IO) {
                 val retriever = MediaMetadataRetriever()
                 try {
                     retriever.setDataSource(context, uri)
                     (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 5_000L).coerceAtLeast(1_000L)
+                } catch (_: Exception) {
+                    5_000L
                 } finally {
                     retriever.release()
                 }
@@ -133,16 +154,21 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                         subtitle = stringResource(R.string.sticker_maker_sub),
                         primaryLabel = stringResource(R.string.choose_video),
                         onPrimaryClick = { picker.launch("video/*") },
+                        secondaryLabel = stringResource(R.string.pick_image_for_sticker),
+                        onSecondaryClick = { pickerImage.launch("image/*") },
                     )
                 } else {
-                    VideoPlayerCard(video!!)
+                    if (isImageInput) AsyncImage(imageLoader = videoImageLoader, model = video, contentDescription = null, modifier = Modifier.fillMaxWidth().height(240.dp))
+                    else VideoPlayerCard(video!!, seekToMs = startMs, seekTrigger = seekTrigger, endAtMs = endMs)
                     OutlinedButton(
                         onClick = { picker.launch("video/*") },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
                         Text(stringResource(R.string.choose_another_video))
                     }
+                    OutlinedButton(onClick = { pickerImage.launch("image/*") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(stringResource(R.string.choose_image)) }
                     StudioCard {
+                        if (!isImageInput) {
                         Text(
                             text = stringResource(R.string.sticker_trim, startMs / 1000, endMs / 1000),
                             style = MaterialTheme.typography.titleSmall,
@@ -160,6 +186,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                             value = startMs.toFloat().coerceIn(0f, maxStart.toFloat().coerceAtLeast(0f)),
                             enabled = maxStart > 0L,
                             onValueChange = {
+                                seekTrigger++
                                 startMs = it.toLong().coerceIn(0L, maxStart)
                                 val newLower = (startMs + 1_000L).coerceAtMost(safeDuration)
                                 val newUpper = minOf(safeDuration, startMs + 5_000L).coerceAtLeast(newLower)
@@ -177,6 +204,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                             onValueChange = { endMs = it.toLong().coerceIn(endLower, endUpper) },
                             valueRange = if (endUpper > endLower) endLower.toFloat()..endUpper.toFloat() else 0f..safeDuration.toFloat(),
                         )
+                        }
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.crop_fit), modifier = Modifier.weight(1f))
                             Switch(checked = fit, onCheckedChange = { fit = it })
@@ -217,6 +245,34 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                 }
                             }
                         }
+                        Spacer(Modifier.height(10.dp))
+                        StudioPrimaryButton(
+                            text = stringResource(if (busy) R.string.processing else R.string.generate_sticker),
+                            enabled = !busy && items.size < 30,
+                            onClick = {
+                                val sourceVideo = video ?: return@StudioPrimaryButton
+                                scope.launch {
+                                    busy = true
+                                    message = null
+                                    runCatching {
+                                        val selected = pack ?: repository.create(name.ifBlank { "ReelKit Stickers" }, "ReelKit").also { pack = it }
+                                        val output = File(context.cacheDir, "sticker_${System.currentTimeMillis()}.webp")
+                                        val tray = File(context.cacheDir, "tray_${System.currentTimeMillis()}.png")
+                                        val made = withContext(Dispatchers.IO) {
+                                            if (isImageInput) AnimatedWebPEncoder.encodeImage(context, sourceVideo, output, tray, fit, caption) else {
+                                                val validation = MediaValidator.inspect(context, sourceVideo)
+                                                require(validation is MediaValidationResult.Valid && validation.info.hasVideo) { context.getString(R.string.media_unreadable) }
+                                                AnimatedWebPEncoder.encode(context, sourceVideo, output, tray, startMs, endMs, fit, caption)
+                                            }
+                                        }
+                                        repository.add(selected.identifier, made.sticker, trayImage = made.tray)
+                                        tray.delete()
+                                        result = made
+                                    }.onFailure { message = it.message }
+                                    busy = false
+                                }
+                            },
+                        )
                         pack?.let { selected ->
                             Spacer(Modifier.height(10.dp))
                             Text(stringResource(R.string.sticker_pack_progress, items.size, 3), style = MaterialTheme.typography.bodyMedium)
@@ -238,55 +294,49 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                 ) { Text(stringResource(R.string.add_starter_stickers)) }
                             }
                             Spacer(Modifier.height(12.dp))
-                            StudioPrimaryButton(
-                                text = stringResource(if (busy) R.string.processing else R.string.generate_sticker),
-                                enabled = !busy && items.size < 30,
-                                onClick = {
-                                    val sourceVideo = video ?: return@StudioPrimaryButton
-                                    scope.launch {
-                                        busy = true
-                                        message = null
-                                        runCatching {
-                                            val output = File(context.cacheDir, "sticker_${System.currentTimeMillis()}.webp")
-                                            val tray = File(context.cacheDir, "tray_${System.currentTimeMillis()}.png")
-                                            val made = withContext(Dispatchers.IO) {
-                                                val validation = MediaValidator.inspect(context, sourceVideo)
-                                                require(validation is MediaValidationResult.Valid && validation.info.hasVideo) { context.getString(R.string.media_unreadable) }
-                                                AnimatedWebPEncoder.encode(context, sourceVideo, output, tray, startMs, endMs, fit, caption)
-                                            }
-                                            repository.add(selected.identifier, made.sticker, trayImage = made.tray)
-                                            tray.delete()
-                                            result = made
-                                        }.onFailure { message = it.message }
-                                        busy = false
-                                    }
-                                },
-                            )
                             if (busy) {
                                 Spacer(Modifier.height(8.dp))
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
                             }
                             Spacer(Modifier.height(8.dp))
-                            OutlinedButton(
-                                enabled = !busy && items.size >= 3,
-                                onClick = {
-                                    val (waIntent, err) = repository.buildWhatsAppIntent(selected)
-                                    if (err != null) {
-                                        message = err
-                                    } else if (waIntent != null) {
-                                        runCatching { whatsappLauncher.launch(waIntent) }
-                                            .onFailure { message = context.getString(R.string.whatsapp_open_failed) }
+                            val installed = repository.installedWhatsAppPackages()
+                            val targets = if (installed.size == 2) installed else listOf(installed.firstOrNull())
+                            targets.forEach { targetPackage ->
+                                OutlinedButton(
+                                    enabled = !busy && items.size >= 3,
+                                    onClick = {
+                                        val (waIntent, err) = repository.buildWhatsAppIntent(selected, targetPackage)
+                                        if (err != null) {
+                                            message = err
+                                        } else if (waIntent != null) {
+                                            scope.launch {
+                                                runCatching { AdManager.showInterstitialBeforeAction(context) { whatsappLauncher.launch(waIntent) } }
+                                                    .onFailure { message = context.getString(R.string.whatsapp_open_failed) }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                ) { Text(stringResource(if (targetPackage == "com.whatsapp.w4b") R.string.add_pack_whatsapp_business else R.string.add_pack_whatsapp)) }
+                            }
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(items, key = { it.id }) { item ->
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        AsyncImage(imageLoader = videoImageLoader, model = File(item.uriString), contentDescription = null, modifier = Modifier.size(56.dp))
+                                        IconButton(enabled = !busy, onClick = { scope.launch { repository.removeSticker(item) } }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.delete))
+                                        }
                                     }
-                                },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) { Text(stringResource(R.string.add_pack_whatsapp)) }
+                                }
+                            }
+                            TextButton(enabled = !busy, onClick = { scope.launch { repository.deletePack(selected.identifier); pack = null; result = null } }) { Text(stringResource(R.string.delete_pack)) }
+
                         }
                     }
                 }
                 result?.let { made ->
                     StudioCard {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AsyncImage(model = made.sticker, contentDescription = null, modifier = Modifier.size(84.dp))
+                            AsyncImage(imageLoader = videoImageLoader, model = made.sticker, contentDescription = null, modifier = Modifier.size(84.dp))
                             Column {
                                 Text(stringResource(R.string.sticker_result_meta, made.sticker.length() / 1024, made.fps), style = MaterialTheme.typography.titleSmall)
                                 Text(

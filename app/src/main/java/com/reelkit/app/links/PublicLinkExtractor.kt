@@ -26,6 +26,7 @@ data class ExtractedMedia(
     val mediaUrl: String,
     val platform: LinkPlatform,
     val audioUrl: String? = null,
+    val progressiveFallbackUrl: String? = null,
     val fallbackRequired: Boolean = false,
     val referer: String? = null,
     val cookies: String? = null,
@@ -107,10 +108,6 @@ object PublicLinkExtractor {
         Regex("""<meta[^>]+(?:property|name)=["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["'][^>]*content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
         Regex("""<meta[^>]+content=["']([^"']+)["'][^>]*(?:property|name)=["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["']""", RegexOption.IGNORE_CASE),
     )
-    private val scriptTagPatterns = listOf(
-        Regex("""<script[^>]+id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>(.*?)</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
-        Regex("""<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)),
-    )
     private val nonVideoExtensions = setOf("m3u8", "mpd", "jpg", "jpeg", "png", "webp", "gif", "svg", "css", "js", "ico", "woff", "woff2", "ttf")
     private val nonImageExtensions = setOf("js", "css", "svg", "ico", "woff", "woff2", "ttf", "m3u8", "mpd", "html", "htm", "mp4", "webm", "m4a", "mov")
     private val imageNoiseMarkers = listOf(
@@ -126,6 +123,8 @@ object PublicLinkExtractor {
         "/emoji",
         "default_profile",
     )
+
+    private fun qualityRank(label: String?): Int = if (label == "4K") 2160 else label?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
 
     fun qualityLabelFor(width: Int, height: Int): String? {
         val minDim = minOf(width, height).coerceAtLeast(maxOf(width, height).takeIf { minOf(width, height) == 0 } ?: 0)
@@ -153,8 +152,9 @@ object PublicLinkExtractor {
                     val codec = (obj["CodecType"] as? JsonPrimitive)?.contentOrNull.orEmpty().lowercase(Locale.ROOT)
                     val gear = (obj["GearName"] as? JsonPrimitive)?.contentOrNull.orEmpty().lowercase(Locale.ROOT)
                     val playAddr = obj["PlayAddr"] as? JsonObject ?: return@mapNotNull null
-                    val w = (playAddr["Width"] as? JsonPrimitive)?.intOrNull ?: 0
-                    val h = (playAddr["Height"] as? JsonPrimitive)?.intOrNull ?: 0
+                    val inferred = listOf(1080 to 1920, 720 to 1280, 540 to 960, 480 to 854).firstOrNull { "${it.first}" in gear }
+                    val w = ((playAddr["Width"] as? JsonPrimitive)?.intOrNull ?: 0).takeIf { it > 0 } ?: inferred?.first ?: 0
+                    val h = ((playAddr["Height"] as? JsonPrimitive)?.intOrNull ?: 0).takeIf { it > 0 } ?: inferred?.second ?: 0
                     val urlList = playAddr["UrlList"] as? JsonArray
                     val url = urlList?.firstNotNullOfOrNull { (it as? JsonPrimitive)?.contentOrNull?.let(::normalizeUrl) }
                         ?: return@mapNotNull null
@@ -164,8 +164,8 @@ object PublicLinkExtractor {
                 }
                 val best = choices.sortedWith(
                     compareByDescending<BitrateChoice> { it.pixels }
-                        .thenByDescending { it.isH264 }
-                        .thenByDescending { it.bitrate },
+                        .thenByDescending { it.bitrate }
+                        .thenByDescending { it.isH264 },
                 ).firstOrNull()
                 if (best != null) {
                     return best.url to qualityLabelFor(best.w, best.h)
@@ -226,21 +226,21 @@ object PublicLinkExtractor {
         parseInstagramBestVideo(body)?.first ?: findMedia(body, listOf("video_url", "playable_url_quality_hd", "playable_url", "og:video", "contentUrl"))
 
     internal fun parseInstagramBestVideo(body: String): Pair<String, String?>? {
-        for (candidateJson in jsonCandidates(body)) {
-            val root = runCatching { json.parseToJsonElement(candidateJson) }.getOrNull() ?: continue
-            val versions = findKey(root, "video_versions") as? JsonArray
-            val best = versions?.mapNotNull { it as? JsonObject }?.maxByOrNull { obj ->
+        data class Choice(val url: String, val score: Long, val width: Int, val height: Int)
+        val choices = jsonCandidates(body).flatMap { candidate ->
+            val root = runCatching { json.parseToJsonElement(candidate) }.getOrNull()
+            val versions = root?.let { findKey(it, "video_versions") as? JsonArray }
+            versions?.mapNotNull { element ->
+                val obj = element as? JsonObject ?: return@mapNotNull null
+                val url = (obj["url"] as? JsonPrimitive)?.contentOrNull?.let(::normalizeUrl) ?: return@mapNotNull null
                 val w = (obj["width"] as? JsonPrimitive)?.intOrNull ?: 0
                 val h = (obj["height"] as? JsonPrimitive)?.intOrNull ?: 0
-                w.toLong() * h.toLong()
-            }
-            if (best != null) {
-                val url = (best["url"] as? JsonPrimitive)?.contentOrNull?.let(::normalizeUrl)
-                val w = (best["width"] as? JsonPrimitive)?.intOrNull ?: 0
-                val h = (best["height"] as? JsonPrimitive)?.intOrNull ?: 0
-                if (url != null) return url to qualityLabelFor(w, h)
-            }
+                val score = (w.toLong() * h).takeIf { it > 0 } ?: when ((obj["type"] as? JsonPrimitive)?.intOrNull) { 101 -> 3L; 103 -> 2L; 102 -> 1L; else -> 0L }
+                Choice(url, score, w, h)
+            }.orEmpty()
         }
+        val best = choices.maxByOrNull { it.score }
+        if (best != null) return best.url to qualityLabelFor(best.width, best.height)
         val found = findMedia(body, listOf("video_url", "playable_url_quality_hd", "playable_url", "og:video", "contentUrl")) ?: return null
         return found to null
     }
@@ -302,6 +302,14 @@ object PublicLinkExtractor {
         val items = mutableListOf<SelectableMediaItem>()
         for (candidateJson in jsonCandidates(body)) {
             val root = runCatching { json.parseToJsonElement(candidateJson) }.getOrNull() ?: continue
+            val v1 = findKey(root, "carousel_media") as? JsonArray
+            if (v1 != null && v1.size > 1) return v1.mapIndexedNotNull { idx, node ->
+                val text = node.toString()
+                val video = parseInstagramBestVideo(text)
+                val image = parseInstagramImageHtmlOrJson(text)
+                val media = video?.first ?: image ?: return@mapIndexedNotNull null
+                SelectableMediaItem("ig_v1_$idx", media, image ?: media, if (video != null) ExtractedMediaKind.VIDEO else ExtractedMediaKind.IMAGE, qualityLabel = video?.second ?: "Original", cookies = cookies, referer = "https://www.instagram.com/", userAgent = DESKTOP_UA)
+            }
             val edges = (findKey(root, "edge_sidecar_to_children") as? JsonObject)?.get("edges") as? JsonArray
             if (edges != null && edges.size > 1) {
                 edges.forEachIndexed { idx, edge ->
@@ -309,7 +317,7 @@ object PublicLinkExtractor {
                     val id = (node["id"] ?: node["shortcode"])?.let { (it as? JsonPrimitive)?.contentOrNull } ?: "ig_slide_$idx"
                     val isVid = (node["is_video"] as? JsonPrimitive)?.booleanOrNull == true
                     val thumb = (node["display_resources"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-                        ?.maxByOrNull { ((it["config_width"] as? JsonPrimitive)?.intOrNull ?: 0) }
+                        ?.maxByOrNull { ((it["config_width"] as? JsonPrimitive)?.intOrNull ?: 0).toLong() * ((it["config_height"] as? JsonPrimitive)?.intOrNull ?: 0) }
                         ?.let { (it["src"] as? JsonPrimitive)?.contentOrNull?.let(::normalizeImageUrl) }
                         ?: (node["display_url"] as? JsonPrimitive)?.contentOrNull?.let(::normalizeImageUrl)
                     val vid = (node["video_url"] as? JsonPrimitive)?.contentOrNull?.let(::normalizeUrl)
@@ -519,7 +527,7 @@ object PublicLinkExtractor {
         return arrays
     }
 
-    internal fun parseFacebookBestDash(body: String): Triple<String, String?, String?>? {
+    internal fun parseFacebookBestDash(body: String, sdkInt: Int = android.os.Build.VERSION.SDK_INT): Triple<String, String?, String?>? {
         val normalized = unescapeBody(body)
         data class RepCandidate(val url: String, val mime: String, val codecs: String, val w: Int, val h: Int, val bw: Long)
 
@@ -536,10 +544,25 @@ object PublicLinkExtractor {
                 reps.add(RepCandidate(safe, mime, codecs, w, h, bw))
             }
         }
+        val xmlBodies = jsonCandidates(body).mapNotNull { candidate ->
+            runCatching { json.parseToJsonElement(candidate) }.getOrNull()?.let { findString(it, "video_dash_manifest") }
+        } + normalized
+        xmlBodies.forEach { xml ->
+            Regex("""<AdaptationSet\b([^>]*)>(.*?)</AdaptationSet>""", RegexOption.DOT_MATCHES_ALL).findAll(xml).forEach { adaptation ->
+                Regex("""<Representation\b([^>]*)>(.*?)</Representation>""", RegexOption.DOT_MATCHES_ALL).findAll(adaptation.groupValues[2]).forEach { rep ->
+                    val attrs = adaptation.groupValues[1] + " " + rep.groupValues[1]
+                    fun attr(key: String) = Regex("""\b$key=["']([^"']+)["']""").findAll(attrs).lastOrNull()?.groupValues?.get(1).orEmpty()
+                    val url = Regex("""<BaseURL[^>]*>(.*?)</BaseURL>""", RegexOption.DOT_MATCHES_ALL).find(rep.groupValues[2])?.groupValues?.get(1)?.let(::normalizeUrl)
+                    if (url != null) reps.add(RepCandidate(url, attr("mimeType"), attr("codecs"), attr("width").toIntOrNull() ?: 0, attr("height").toIntOrNull() ?: 0, attr("bandwidth").toLongOrNull() ?: 0))
+                }
+            }
+        }
         if (reps.isEmpty()) return null
+        fun compatible(codec: String) = listOf("avc1", "h264", "hev1", "hvc1").any { it in codec }
+        val hasHdCompatible = reps.any { compatible(it.codecs) && minOf(it.w, it.h) >= 720 }
 
         val bestVideo = reps
-            .filter { it.mime.startsWith("video/") && it.w > 0 && it.h > 0 }
+            .filter { it.mime.startsWith("video/") && it.w > 0 && it.h > 0 && (compatible(it.codecs) || ("av01" in it.codecs && sdkInt >= 34 && !hasHdCompatible)) }
             .sortedWith(
                 compareByDescending<RepCandidate> { it.w.toLong() * it.h.toLong() }
                     .thenByDescending { "avc" in it.codecs }
@@ -549,7 +572,7 @@ object PublicLinkExtractor {
 
         val bestAudio = reps
             .filter { it.mime.startsWith("audio/") }
-            .maxByOrNull { it.bw }
+            .sortedWith(compareByDescending<RepCandidate> { "mp4a.40.2" in it.codecs || "mp4a.40.5" in it.codecs }.thenByDescending { it.bw }).firstOrNull()
             ?.url
 
         return Triple(bestVideo.url, bestAudio, qualityLabelFor(bestVideo.w, bestVideo.h))
@@ -634,12 +657,17 @@ object PublicLinkExtractor {
         return best.url to qualityLabelFor(best.w, best.h)
     }
 
-    private fun jsonCandidates(body: String): List<String> = buildList {
+    internal fun jsonCandidates(body: String): List<String> = buildList {
         add(body)
-        scriptTagPatterns.forEach { pat ->
-            pat.findAll(body).forEach { match -> add(match.groupValues[1]) }
-        }
-    }
+        Regex("""<script\b[^>]*>(.*?)</script>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .findAll(body).forEach { match ->
+                val script = match.groupValues[1]
+                add(script)
+                Regex(""""contextJSON"\s*:\s*("(?:\\.|[^"\\])*")""").findAll(script).forEach { context ->
+                    (runCatching { json.parseToJsonElement(context.groupValues[1]) }.getOrNull() as? JsonPrimitive)?.contentOrNull?.let(::add)
+                }
+            }
+    }.distinct()
 
     private fun findMedia(body: String, keys: List<String>): String? {
         if (body.isBlank()) return null
@@ -700,27 +728,15 @@ object PublicLinkExtractor {
         else -> null
     }
 
-    private fun unescapeBody(raw: String): String = raw
-        .replace("""\\\/""", "/")
-        .replace("""\/""", "/")
-        .replace("""\"""", "\"")
-        .replace("""\u002F""", "/", ignoreCase = true)
-        .replace("""\u0026""", "&", ignoreCase = true)
-        .replace("""\u003D""", "=", ignoreCase = true)
-        .replace("""\u003F""", "?", ignoreCase = true)
-        .replace("""\u0025""", "%", ignoreCase = true)
-        .replace("&amp;", "&")
+    internal fun unescapeBody(raw: String): String = unescapeUrl(raw).replace("""\"""", "\"")
 
-    private fun unescapeUrl(raw: String): String = raw
-        .replace("""\\\/""", "/")
-        .replace("""\/""", "/")
-        .replace("""\u002F""", "/", ignoreCase = true)
-        .replace("""\u0026""", "&", ignoreCase = true)
-        .replace("""\u003D""", "=", ignoreCase = true)
-        .replace("""\u003F""", "?", ignoreCase = true)
-        .replace("""\u0025""", "%", ignoreCase = true)
-        .replace("&amp;", "&")
-        .trim()
+    internal fun unescapeUrl(raw: String): String {
+        var value = raw
+        // Consume all escape prefixes together so double escaping cannot leave a stray backslash.
+        val replacements = mapOf("002f" to "/", "0026" to "&", "003d" to "=", "003f" to "?", "0025" to "%", "003c" to "<", "003e" to ">")
+        replacements.forEach { (code, char) -> value = Regex("""\\+u$code""", RegexOption.IGNORE_CASE).replace(value, char) }
+        return Regex("""\\+/""").replace(value, "/").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").trim()
+    }
 
     private fun normalizeUrl(raw: String): String? = normalizeVideoUrl(raw)
 
@@ -753,7 +769,7 @@ object PublicLinkExtractor {
 
     private fun probeBestRedditVideo(fallbackUrl: String): Pair<String, String?> {
         val base = fallbackUrl.substringBefore('?').substringBeforeLast('/')
-        listOf("DASH_1080.mp4" to "1080p Full HD", "DASH_720.mp4" to "720p HD").forEach { (name, label) ->
+        listOf("DASH_1080.mp4" to "1080p Full HD", "CMAF_1080.mp4" to "1080p Full HD", "DASH_720.mp4" to "720p HD", "CMAF_720.mp4" to "720p HD").forEach { (name, label) ->
             val candidate = "$base/$name"
             val ok = runCatching {
                 val head = Request.Builder().url(candidate).head().header("User-Agent", DESKTOP_UA).build()
@@ -766,7 +782,7 @@ object PublicLinkExtractor {
 
     private fun resolveRedditAudioUrl(videoUrl: String): String? {
         val base = videoUrl.substringBefore('?').substringBeforeLast('/')
-        val candidates = listOf("DASH_AUDIO_128.mp4", "DASH_audio.mp4", "DASH_AUDIO_64.mp4").map { "$base/$it" }
+        val candidates = listOf("DASH_AUDIO_128.mp4", "DASH_audio.mp4", "CMAF_AUDIO_128.mp4", "DASH_AUDIO_64.mp4").map { "$base/$it" }
         return candidates.firstOrNull { candidate ->
             runCatching {
                 val head = Request.Builder().url(candidate).head()
@@ -793,6 +809,7 @@ object PublicLinkExtractor {
         val code = match?.groupValues?.getOrNull(1)
         return buildList {
             if (!code.isNullOrBlank()) {
+                add(url.substringBefore('?'))
                 add("https://www.instagram.com/reel/$code/embed/captioned/")
                 add("https://www.instagram.com/p/$code/embed/captioned/")
             }
@@ -822,8 +839,8 @@ object PublicLinkExtractor {
     private fun buildAttempts(url: String, platform: LinkPlatform, localClient: OkHttpClient): List<FetchAttempt> {
         return when (platform) {
             LinkPlatform.TIKTOK -> listOf(
-                FetchAttempt(url, MOBILE_UA),
                 FetchAttempt(url, DESKTOP_UA),
+                FetchAttempt(url, MOBILE_UA),
             )
             LinkPlatform.INSTAGRAM -> {
                 val directEmbeds = buildInstagramEmbedUrls(url)
@@ -845,6 +862,7 @@ object PublicLinkExtractor {
                     if (tweetId != null) {
                         val token = computeTwitterSyndicationToken(tweetId)
                         add(FetchAttempt("https://cdn.syndication.twimg.com/tweet-result?id=$tweetId&lang=en&token=$token", DESKTOP_UA, isApi = true))
+                        add(FetchAttempt("https://api.vxtwitter.com/Twitter/status/$tweetId", DESKTOP_UA, isApi = true))
                     }
                     add(FetchAttempt(url, DESKTOP_UA))
                 }
@@ -869,6 +887,16 @@ object PublicLinkExtractor {
         val req = buildNavigationRequest(url, userAgent, isApi = false)
         localClient.newCall(req).execute().use { resp -> resp.request.url.toString() }
     }.getOrNull()
+
+    suspend fun resolveRedirectUrl(url: String): String = withContext(Dispatchers.IO) {
+        require(PlatformPolicyGuard.check(url) is LinkCheckResult.Allowed)
+        (resolveRedirectUrl(client, url, DESKTOP_UA) ?: url).also { require(PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed) }
+    }
+
+    internal fun isDefinitelyVideoUrl(url: String, platform: LinkPlatform): Boolean {
+        val lower = url.lowercase(Locale.ROOT)
+        return Regex("""/(reels?|tv|videos?|watch)(/|\?|$)|/share/[vr]/""").containsMatchIn(lower) || "fb.watch/" in lower || "v.redd.it/" in lower || (platform == LinkPlatform.TIKTOK && "/video/" in lower)
+    }
 
     private fun buildNavigationRequest(url: String, userAgent: String, isApi: Boolean): Request {
         val builder = Request.Builder()
@@ -897,6 +925,59 @@ object PublicLinkExtractor {
         LinkPlatform.REDDIT -> "https://www.reddit.com/"
         LinkPlatform.PINTEREST -> "https://www.pinterest.com/"
         else -> pageUrl
+    }
+
+    internal fun parseSupplementalItems(body: String, platform: LinkPlatform): List<SelectableMediaItem> {
+        val roots = jsonCandidates(body).mapNotNull { runCatching { json.parseToJsonElement(it) }.getOrNull() }
+        return roots.firstNotNullOfOrNull { root ->
+            val entries: List<JsonElement> = when (platform) {
+                LinkPlatform.X_TWITTER -> (findKey(root, "media_extended") as? JsonArray)?.toList()
+                    ?: (findKey(root, "mediaDetails") as? JsonArray)?.toList().orEmpty()
+                LinkPlatform.REDDIT -> {
+                    val metadata = findKey(root, "media_metadata") as? JsonObject
+                    val order = (findKey(root, "gallery_data") as? JsonObject)?.get("items") as? JsonArray
+                    order?.mapNotNull { entry -> (entry as? JsonObject)?.get("media_id")?.let { metadata?.get((it as JsonPrimitive).content) } }.orEmpty()
+                }
+                LinkPlatform.PINTEREST -> {
+                    val story = findKey(root, "story_pin_data")
+                    (story?.let { findKey(it, "pages") } as? JsonArray)?.toList().orEmpty()
+                }
+                LinkPlatform.TIKTOK -> (findKey(root, "images") as? JsonArray)?.toList().orEmpty()
+                else -> emptyList()
+            }
+            entries.mapIndexedNotNull { idx, entry ->
+                val obj = entry as? JsonObject
+                val source = obj?.get("s") ?: entry
+                val type = obj?.get("type")?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                val video = if (platform == LinkPlatform.REDDIT) findString(source, "mp4")?.let(::normalizeUrl)
+                    else if (platform == LinkPlatform.PINTEREST) parsePinterestHtmlOrJson(entry.toString())
+                    else if (type == "video" || type == "gif" || type == "animated_gif") findString(entry, "url")?.let(::normalizeUrl) ?: bestTwitterVariantChoice(entry)?.first else null
+                val image = when (platform) {
+                    LinkPlatform.REDDIT -> (findString(source, "u") ?: findString(source, "gif"))?.let(::normalizeImageUrl)
+                    LinkPlatform.PINTEREST -> parsePinterestImageHtmlOrJson(entry.toString())
+                    LinkPlatform.TIKTOK -> (entry as? JsonPrimitive)?.contentOrNull?.let(::normalizeImageUrl)
+                    else -> (findString(entry, "url") ?: findString(entry, "media_url_https"))?.let(::upgradeTwitterImageToOrig)?.let(::normalizeImageUrl)
+                }
+                val media = video ?: image ?: return@mapIndexedNotNull null
+                val size = obj?.get("size") ?: entry
+                val w = (findKey(size, "width") as? JsonPrimitive)?.intOrNull ?: 0
+                val h = (findKey(size, "height") as? JsonPrimitive)?.intOrNull ?: 0
+                SelectableMediaItem("${platform.name}_$idx", media, image ?: media, if (video != null) ExtractedMediaKind.VIDEO else ExtractedMediaKind.IMAGE, qualityLabel = if (video != null) qualityLabelFor(w, h) else "Original")
+            }.takeIf { it.isNotEmpty() }
+        }.orEmpty()
+    }
+
+    internal fun progressiveFallback(body: String, platform: LinkPlatform): String? {
+        val keys = if (platform == LinkPlatform.FACEBOOK) listOf("browser_native_hd_url", "playable_url_quality_hd", "browser_native_sd_url") else listOf("video_url")
+        val roots = jsonCandidates(body).mapNotNull { runCatching { json.parseToJsonElement(it) }.getOrNull() }
+        val normalized = unescapeBody(body)
+        keys.forEach { key ->
+            roots.firstNotNullOfOrNull { findString(it, key)?.let(::normalizeUrl) }?.let { return it }
+            Regex(""""$key"\s*:\s*"([^"]+)"""").findAll(normalized).firstNotNullOfOrNull { normalizeUrl(it.groupValues[1]) }?.let { return it }
+        }
+        return if (platform == LinkPlatform.INSTAGRAM) roots.firstNotNullOfOrNull { root ->
+            if (findKey(root, "video_versions") != null) parseInstagramBestVideo(root.toString())?.first else null
+        } else null
     }
 
     private fun parseImageFallback(body: String, platform: LinkPlatform): String? = when (platform) {
@@ -934,7 +1015,18 @@ object PublicLinkExtractor {
             }
             val jar = InMemoryCookieJar()
             val localClient = client.newBuilder().cookieJar(jar).build()
-            val attempts = buildAttempts(url, platform, localClient)
+            val canonical = if (Regex("""(vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com/t/|pin\.it/)""").containsMatchIn(url)) resolveRedirectUrl(localClient, url, DESKTOP_UA) ?: url else url
+            val attempts = buildAttempts(canonical, platform, localClient)
+            val session = if (platform == LinkPlatform.INSTAGRAM) ProfileMediaExtractor.readLocalInstagramCookies() else null
+            if (!session.isNullOrBlank()) {
+                val instagramUrl = "https://www.instagram.com/".toHttpUrlOrNull()!!
+                val cookies = session.split(';').mapNotNull { part ->
+                    Cookie.parse(instagramUrl, "${part.trim()}; Domain=.instagram.com; Path=/; Secure")
+                }
+                jar.saveFromResponse(instagramUrl, cookies)
+            }
+            val responses = mutableListOf<Triple<String, String, String>>()
+            var progressiveFallbackUrl: String? = null
 
             var videoUrl: String? = null
             var dashAudioUrl: String? = null
@@ -948,14 +1040,26 @@ object PublicLinkExtractor {
 
             for (attempt in attempts) {
                 try {
-                    val request = buildNavigationRequest(attempt.targetUrl, attempt.userAgent, attempt.isApi)
+                    val request = buildNavigationRequest(attempt.targetUrl, attempt.userAgent, attempt.isApi).newBuilder().apply {
+                        if (platform == LinkPlatform.INSTAGRAM) header("x-ig-app-id", "936619743392459")
+                    }.build()
                     localClient.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) error("HTTP ${response.code}")
+                        val previousVideo = videoUrl
+                        val previousAudio = dashAudioUrl
+                        val previousQuality = qualityLabel
+                        val previousUa = usedUa
+                        val previousPageUrl = usedPageUrl
+                        val previousRedditPair = redditPair
                         usedPageUrl = response.request.url.toString()
                         usedUa = attempt.userAgent
                         val body = readUtf8Capped(response.body)
+                        responses.add(Triple(body, usedPageUrl, usedUa))
+                        if (platform == LinkPlatform.FACEBOOK || platform == LinkPlatform.INSTAGRAM) progressiveFallbackUrl = progressiveFallback(body, platform) ?: progressiveFallbackUrl
                         if (platform == LinkPlatform.REDDIT) redditPair = parseRedditJson(body)
 
+                        val supplemental = parseSupplementalItems(body, platform)
+                        if (supplemental.size > 1) multiItems = supplemental
                         when (platform) {
                             LinkPlatform.FACEBOOK -> {
                                 val dash = parseFacebookBestDash(body)
@@ -981,14 +1085,17 @@ object PublicLinkExtractor {
                                 }
                             }
                             LinkPlatform.INSTAGRAM -> {
-                                val cookiesNow = jar.cookieHeaderFor(usedPageUrl, usedPageUrl)
+                                val cookiesNow = session ?: jar.cookieHeaderFor(usedPageUrl, usedPageUrl)
                                 val carousel = parseInstagramCarouselItems(body, cookiesNow)
                                 if (carousel.size > 1) {
                                     multiItems = carousel
                                 }
                                 val best = parseInstagramBestVideo(body)
-                                videoUrl = best?.first
-                                qualityLabel = best?.second
+                                val dash = parseFacebookBestDash(body)
+                                val useDash = dash != null && (best == null || qualityRank(dash.third) >= qualityRank(best.second))
+                                videoUrl = if (useDash) dash?.first else best?.first
+                                dashAudioUrl = if (useDash) dash?.second else null
+                                qualityLabel = if (useDash) dash?.third else best?.second
                             }
                             LinkPlatform.X_TWITTER -> {
                                 val best = parseTwitterBestVideo(body)
@@ -1021,9 +1128,13 @@ object PublicLinkExtractor {
                             }
                         }
 
-                        if (videoUrl == null && imageUrl == null && multiItems.isEmpty()) {
-                            imageUrl = parseImageFallback(body, platform)
-                            if (imageUrl != null && qualityLabel == null) qualityLabel = "Original"
+                        if (previousVideo != null && (videoUrl == null || qualityRank(previousQuality) >= qualityRank(qualityLabel))) {
+                            videoUrl = previousVideo
+                            dashAudioUrl = previousAudio
+                            qualityLabel = previousQuality
+                            usedUa = previousUa
+                            usedPageUrl = previousPageUrl
+                            redditPair = previousRedditPair
                         }
                     }
                 } catch (sec: SecurityException) {
@@ -1031,9 +1142,36 @@ object PublicLinkExtractor {
                 } catch (_: Exception) {
                     // Try remaining targets or allow WebView fallback below.
                 }
-                if (videoUrl != null || imageUrl != null || multiItems.isNotEmpty()) break
+
             }
 
+            if (platform == LinkPlatform.TIKTOK && multiItems.isEmpty() && qualityLabel !in setOf("1080p Full HD", "4K")) {
+                runCatching {
+                    val api = "https://www.tikwm.com/api/?url=${java.net.URLEncoder.encode(canonical, "UTF-8")}&hd=1"
+                    localClient.newCall(buildNavigationRequest(api, DESKTOP_UA, true)).execute().use { response ->
+                        val body = readUtf8Capped(response.body)
+                        val root = json.parseToJsonElement(body)
+                        val slides = parseSupplementalItems(body, platform)
+                        if (slides.isNotEmpty()) { multiItems = slides; imageUrl = slides.first().mediaUrl }
+                        val hd = findString(root, "hdplay")?.let(::normalizeUrl)
+                        val sd = findString(root, "play")?.let(::normalizeUrl)
+                        if (hd != null || (videoUrl == null && sd != null)) {
+                            videoUrl = hd ?: sd
+                            qualityLabel = if (hd != null) "1080p Full HD" else "720p HD"
+                        }
+                    }
+                }
+            }
+            if (videoUrl == null && multiItems.isEmpty()) {
+                if (isDefinitelyVideoUrl(url, platform) || isDefinitelyVideoUrl(usedPageUrl, platform)) return@runCatching ExtractedMedia("", platform, fallbackRequired = true, userAgent = usedUa)
+                for ((body, pageUrl, ua) in responses) {
+                    val image = parseImageFallback(body, platform) ?: continue
+                    imageUrl = image
+                    usedPageUrl = pageUrl
+                    usedUa = ua
+                    break
+                }
+            }
             if (videoUrl == null && imageUrl == null && multiItems.isEmpty() && lastSecurityError != null) {
                 throw lastSecurityError
             }
@@ -1042,7 +1180,7 @@ object PublicLinkExtractor {
             when {
                 multiItems.size > 1 -> {
                     val first = multiItems.first()
-                    val cookieHeader = jar.cookieHeaderFor(first.mediaUrl, usedPageUrl)
+                    val cookieHeader = session ?: jar.cookieHeaderFor(first.mediaUrl, usedPageUrl)
                     ExtractedMedia(
                         mediaUrl = first.mediaUrl,
                         platform = platform,
@@ -1059,11 +1197,12 @@ object PublicLinkExtractor {
                         ?: if (platform == LinkPlatform.REDDIT && redditPair?.first != null) {
                             resolveRedditAudioUrl(safeVideo)?.takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
                         } else null
-                    val cookieHeader = jar.cookieHeaderFor(safeVideo, usedPageUrl)
+                    val cookieHeader = session ?: jar.cookieHeaderFor(safeVideo, usedPageUrl)
                     ExtractedMedia(
                         mediaUrl = safeVideo,
                         platform = platform,
                         audioUrl = resolvedAudio,
+                        progressiveFallbackUrl = progressiveFallbackUrl,
                         referer = defaultRefererFor(platform, usedPageUrl),
                         cookies = cookieHeader,
                         userAgent = usedUa,
@@ -1072,7 +1211,7 @@ object PublicLinkExtractor {
                     )
                 }
                 safeImage != null -> {
-                    val cookieHeader = jar.cookieHeaderFor(safeImage, usedPageUrl)
+                    val cookieHeader = session ?: jar.cookieHeaderFor(safeImage, usedPageUrl)
                     ExtractedMedia(
                         mediaUrl = safeImage,
                         platform = platform,

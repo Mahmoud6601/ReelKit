@@ -1,11 +1,11 @@
 <resources>
-    <string name="app_name">ريل كِت</string>
+    <string name="app_name">ReelKit</string>
     <string name="home">الرئيسية</string>
     <string name="tools">الأدوات</string>
     <string name="library">المكتبة</string>
     <string name="vault">الخزنة</string>
     <string name="settings">الإعدادات</string>
-    <string name="welcome_back">ريل كِت</string>
+    <string name="welcome_back">ReelKit</string>
     <string name="studio_subtitle">استوديو الفيديو وحالات واتساب الذكي</string>
     <string name="quick_paste">ألصق رابط فيديو</string>
     <string name="paste">لصق</string>
@@ -355,4 +355,14 @@
     <string name="no_highlights_available">لا توجد هايلايتس تحت البايو.</string>
     <string name="no_posts_available">لا توجد منشورات متاحة.</string>
     <string name="quality_original">الجودة الأصلية</string>
+    <string name="save_to_library_no_collection">حفظ في المكتبة (بدون مجموعة)</string>
+    <string name="save_all_to_library">حفظ الكل في المكتبة</string>
+    <string name="lock_all_in_vault">قفل الكل في الخزنة</string>
+    <string name="trim_video">قص الفيديو</string>
+    <string name="change_folder">المجلد</string>
+    <string name="change_folder_full">اختيار مجلد آخر</string>
+    <string name="pick_image_for_sticker">أو اختر صورة</string>
+    <string name="choose_image">اختر صورة</string>
+    <string name="delete_pack">حذف الحزمة</string>
+    <string name="add_pack_whatsapp_business">إضافة إلى واتساب للأعمال</string>
 </resources>

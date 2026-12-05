@@ -7,10 +7,10 @@ import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,10 +61,11 @@ private object SnifferHeadProbe {
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
         .build()
 
-    fun fetchMeta(url: String): Pair<String?, Long?> {
+    fun fetchMeta(url: String, referer: String?, cookies: String?): Pair<String?, Long?> {
         return runCatching {
             val req = Request.Builder().url(url).head()
                 .header("User-Agent", PublicLinkExtractor.MOBILE_UA)
+                .apply { referer?.let { header("Referer", it) }; cookies?.let { header("Cookie", it) } }
                 .build()
             client.newCall(req).execute().use { resp ->
                 val ct = resp.header("Content-Type")
@@ -104,6 +105,7 @@ object SnifferCandidatePicker {
         val contentLength: Long? = null,
         val referer: String? = null,
         val mediaKind: ExtractedMediaKind = ExtractedMediaKind.VIDEO,
+        val priority: Int = 0,
     )
 
     fun isAdOrTrackerUrl(url: String): Boolean {
@@ -152,7 +154,7 @@ object SnifferCandidatePicker {
         return pool.maxByOrNull { c ->
             val ext = c.url.substringBefore('?').substringBefore('#').substringAfterLast('.', "").lowercase(Locale.ROOT)
             val mime = c.contentType?.lowercase(Locale.ROOT).orEmpty()
-            when {
+            c.priority * 10 + when {
                 c.mediaKind == ExtractedMediaKind.VIDEO && (ext in setOf("mp4", "webm", "mov") || mime.startsWith("video/") || "mime_type=video" in c.url.lowercase(Locale.ROOT)) -> 3
                 c.mediaKind != ExtractedMediaKind.IMAGE -> 2
                 else -> 1
@@ -167,7 +169,7 @@ private const val DOM_MEDIA_EXTRACTOR_JS = """
 (function() {
   var videos = [];
   var images = [];
-  var addV = function(u) { if (u && typeof u === 'string' && u.indexOf('http') === 0) videos.push(u); };
+  var addV = function(u, priority) { if (u && typeof u === 'string' && u.indexOf('http') === 0) videos.push({url:u, priority:priority || 0}); };
   var addI = function(u) { if (u && typeof u === 'string' && u.indexOf('http') === 0) images.push(u); };
   document.querySelectorAll('video, source').forEach(function(el) {
     addV(el.currentSrc);
@@ -177,13 +179,13 @@ private const val DOM_MEDIA_EXTRACTOR_JS = """
   document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"]').forEach(function(m) {
     addV(m.getAttribute('content'));
   });
-  var scripts = document.querySelectorAll('#__UNIVERSAL_DATA_FOR_REHYDRATION__, script[type="application/ld+json"]');
+  var scripts = document.querySelectorAll('script');
   scripts.forEach(function(s) {
     var t = s.textContent || '';
     var reV = /"(?:playAddr|downloadAddr|video_url|browser_native_hd_url|browser_native_sd_url|playable_url_quality_hd|playable_url|contentUrl)"\s*:\s*"([^"]+)"/g;
     var m;
     while ((m = reV.exec(t)) !== null) {
-      addV(m[1].replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&').replace(/\\\//g, '/'));
+      addV(m[1].replace(/\\u002F/gi, '/').replace(/\\u0026/gi, '&').replace(/\\\//g, '/'), /browser_native_hd_url|playable_url_quality_hd/.test(m[0]) ? 100 : 10);
     }
     var reI = /"(?:display_url|display_src)"\s*:\s*"([^"]+)"/g;
     while ((m = reI.exec(t)) !== null) {
@@ -261,8 +263,11 @@ fun WebViewSnifferDialog(
         referer: String,
         forceAccept: Boolean = false,
         kind: ExtractedMediaKind = ExtractedMediaKind.VIDEO,
+        priority: Int = 0,
     ) {
         if (captured.get()) return
+        val pagePlatform = (PlatformPolicyGuard.check(url) as? LinkCheckResult.Allowed)?.platform ?: LinkPlatform.OTHER_PUBLIC
+        if (kind == ExtractedMediaKind.IMAGE && PublicLinkExtractor.isDefinitelyVideoUrl(url, pagePlatform)) return
         if (PlatformPolicyGuard.check(candidate) !is LinkCheckResult.Allowed) return
         val accepted = when {
             forceAccept && kind == ExtractedMediaKind.IMAGE -> PublicLinkExtractor.normalizeImageUrl(candidate) != null && !SnifferCandidatePicker.isAdOrTrackerUrl(candidate)
@@ -273,13 +278,13 @@ fun WebViewSnifferDialog(
         if (!accepted) return
         val shouldProbe = synchronized(candidates) {
             if (candidates.none { it.url == candidate }) {
-                candidates.add(SnifferCandidatePicker.MediaCandidate(candidate, mimeHint, referer = referer, mediaKind = kind))
+                candidates.add(SnifferCandidatePicker.MediaCandidate(candidate, mimeHint, referer = referer, mediaKind = kind, priority = priority))
                 true
             } else false
         }
         if (shouldProbe) {
             CoroutineScope(Dispatchers.IO).launch {
-                val (headType, headLength) = SnifferHeadProbe.fetchMeta(candidate)
+                val (headType, headLength) = SnifferHeadProbe.fetchMeta(candidate, referer, mergeCookies(candidate, referer))
                 if (headType != null || headLength != null) {
                     synchronized(candidates) {
                         val idx = candidates.indexOfFirst { it.url == candidate }
@@ -311,10 +316,12 @@ fun WebViewSnifferDialog(
             }.getOrNull() ?: return@evaluateJavascript
             val obj = runCatching { Json.parseToJsonElement(innerJson) as? JsonObject }.getOrNull() ?: return@evaluateJavascript
             (obj["videos"] as? JsonArray)?.forEach { el ->
-                val found = (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
-                addCandidate(found, "video/mp4", pageUrl, forceAccept = true, kind = ExtractedMediaKind.VIDEO)
+                val found = (el as? JsonObject)?.get("url")?.let { (it as? JsonPrimitive)?.contentOrNull } ?: (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                val priority = ((el as? JsonObject)?.get("priority") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                addCandidate(found, "video/mp4", pageUrl, forceAccept = true, kind = ExtractedMediaKind.VIDEO, priority = priority)
             }
-            (obj["images"] as? JsonArray)?.forEach { el ->
+            val platform = (PlatformPolicyGuard.check(url) as? LinkCheckResult.Allowed)?.platform ?: LinkPlatform.DIRECT_MEDIA
+            if (!PublicLinkExtractor.isDefinitelyVideoUrl(url, platform)) (obj["images"] as? JsonArray)?.forEach { el ->
                 val found = (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
                 addCandidate(found, "image/jpeg", pageUrl, forceAccept = true, kind = ExtractedMediaKind.IMAGE)
             }
@@ -327,7 +334,7 @@ fun WebViewSnifferDialog(
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.webview_open_page), style = MaterialTheme.typography.titleLarge)
                 blockedError?.let { err ->
                     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -439,9 +446,7 @@ fun WebViewSnifferDialog(
                         webView.stopLoading()
                         webView.loadUrl("about:blank")
                         webView.clearHistory()
-                        webView.clearCache(true)
-                        WebStorage.getInstance().deleteAllData()
-                        CookieManager.getInstance().removeAllCookies(null)
+                        webView.clearCache(false)
                         webView.destroy()
                     },
                 )

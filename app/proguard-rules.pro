@@ -7,3 +7,5 @@
 # Jump3r includes desktop adapters; these Java Sound APIs are never used on Android.
 -keep class de.sciss.jump3r.** { *; }
 -dontwarn javax.sound.sampled.**
+
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }

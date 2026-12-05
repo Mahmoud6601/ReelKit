@@ -19,6 +19,33 @@ import java.io.File
 enum class SavedMediaKind { VIDEO, AUDIO, RINGTONE, IMAGE }
 
 object MediaStoreSaver {
+    internal fun isDirectMediaStoreItem(authority: String?, path: String?): Boolean =
+        authority == "media" && path != null && "picker" !in path &&
+            Regex("^/(external|external_primary)/(images|video|audio)/media/[0-9]+$").matches(path)
+
+    fun resolveMediaStoreDeleteUri(context: Context, uri: Uri): Uri? {
+        fun direct(value: Uri): Boolean = isDirectMediaStoreItem(value.authority, value.path)
+        if (uri.authority == MediaStore.AUTHORITY) {
+            if (direct(uri)) return uri
+            if ("picker" in uri.path.orEmpty() && Build.VERSION.SDK_INT >= 33) {
+                return runCatching { MediaStore.getMediaUri(context, uri) }.getOrNull()?.takeIf(::direct)
+            }
+            return null
+        }
+        if (android.provider.DocumentsContract.isDocumentUri(context, uri) && uri.authority == "com.android.providers.media.documents") {
+            val id = runCatching { android.provider.DocumentsContract.getDocumentId(uri) }.getOrNull()?.split(':') ?: return null
+            val numeric = id.getOrNull(1)?.toLongOrNull() ?: return null
+            val base = when (id.first()) {
+                "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                "audio" -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                else -> return null
+            }
+            return android.content.ContentUris.withAppendedId(base, numeric)
+        }
+        return null
+    }
+
     suspend fun save(
         context: Context,
         file: File,

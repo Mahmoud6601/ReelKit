@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -93,6 +94,8 @@ fun ReelKitApp(
     val backStack by nav.currentBackStackEntryAsState()
     val current = backStack?.destination?.route
     var sharedQueue by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var pendingMergeAudioUris by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var sharedQueueIsImage by rememberSaveable { mutableStateOf(false) }
     var sharedQueueIsAudio by rememberSaveable { mutableStateOf(false) }
     var chooserVisible by rememberSaveable { mutableStateOf(false) }
     val chooserUri = sharedQueue.firstOrNull()?.toUri()
@@ -151,6 +154,7 @@ fun ReelKitApp(
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> {
                 val staged = stageSharedUri(context, intent, uri, 0)
+                sharedQueueIsImage = false
                 sharedQueueIsAudio = false
                 sharedQueue = listOf(staged)
                 chooserVisible = true
@@ -158,8 +162,16 @@ fun ReelKitApp(
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("audio/") == true && uri != null -> {
                 val staged = stageSharedUri(context, intent, uri, 0)
+                sharedQueueIsImage = false
                 sharedQueueIsAudio = true
                 sharedQueue = listOf(staged)
+                chooserVisible = true
+                consumed = true
+            }
+            intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true && uri != null -> {
+                sharedQueue = listOf(stageSharedUri(context, intent, uri, 0))
+                sharedQueueIsImage = true
+                sharedQueueIsAudio = false
                 chooserVisible = true
                 consumed = true
             }
@@ -170,8 +182,16 @@ fun ReelKitApp(
                 if (list.isNotEmpty()) {
                     val staged = list.mapIndexed { idx, itemUri -> stageSharedUri(context, intent, itemUri, idx) }
                     sharedQueueIsAudio = intent.type?.startsWith("audio/") == true
-                    sharedQueue = staged
-                    chooserVisible = true
+                    sharedQueueIsImage = false
+                    if (sharedQueueIsAudio && staged.size >= 2) {
+                        pendingMergeAudioUris = staged
+                        chooserVisible = false
+                        sharedQueue = emptyList()
+                        nav.navigate(ReelKitRoute.VoiceTools.path) { launchSingleTop = true }
+                    } else {
+                        sharedQueue = staged
+                        chooserVisible = true
+                    }
                     consumed = true
                 }
             }
@@ -288,14 +308,14 @@ fun ReelKitApp(
             composable("${ReelKitRoute.FrameGrabber.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> FrameGrabberScreen(container, argUri(e)) { nav.popBackStack() } }
             composable(ReelKitRoute.StatusSaver.path) { StatusSaverScreen(container.preferences, { route, uri -> openUriTool(route, uri) }) { nav.popBackStack() } }
             composable("${ReelKitRoute.StickerMaker.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> StickerMakerScreen(container.database, argUri(e)) { nav.popBackStack() } }
-            composable("${ReelKitRoute.VoiceTools.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> VoiceToolsScreen(argUri(e), container.preferences) { nav.popBackStack() } }
+            composable("${ReelKitRoute.VoiceTools.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> VoiceToolsScreen(argUri(e), container.preferences, initialMergeUris = pendingMergeAudioUris.map(Uri::parse), onConsumeMergeUris = { pendingMergeAudioUris = emptyList() }) { nav.popBackStack() } }
         }
     }
 
     if (chooserVisible) {
         chooserUri?.let { uri ->
             ModalBottomSheet(onDismissRequest = { sharedQueue = emptyList(); chooserVisible = false }) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.choose_reelkit_tool), style = MaterialTheme.typography.titleLarge)
                     if (sharedQueue.size > 1) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -313,7 +333,9 @@ fun ReelKitApp(
                         }
                     }
                     LazyColumn {
-                        val toolChoices = if (sharedQueueIsAudio) {
+                        val toolChoices = if (sharedQueueIsImage) {
+                            listOf(ReelKitRoute.StickerMaker, ReelKitRoute.Vault)
+                        } else if (sharedQueueIsAudio) {
                             listOf(
                                 ReelKitRoute.VoiceTools,
                                 ReelKitRoute.AudioExtractor,

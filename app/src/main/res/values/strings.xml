@@ -347,4 +347,14 @@
     <string name="no_highlights_available">No highlights found under this bio.</string>
     <string name="no_posts_available">No public posts found.</string>
     <string name="quality_original">Original</string>
+    <string name="save_to_library_no_collection">Save to Library (no collection)</string>
+    <string name="save_all_to_library">Save all to Library</string>
+    <string name="lock_all_in_vault">Lock all in Vault</string>
+    <string name="trim_video">Trim clip</string>
+    <string name="change_folder">Folder</string>
+    <string name="change_folder_full">Choose another folder</string>
+    <string name="pick_image_for_sticker">Or choose an image</string>
+    <string name="choose_image">Choose image</string>
+    <string name="delete_pack">Delete pack</string>
+    <string name="add_pack_whatsapp_business">Add to WA Business</string>
 </resources>

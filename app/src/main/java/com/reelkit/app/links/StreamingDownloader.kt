@@ -245,13 +245,15 @@ object FastMp4Muxer {
             audioExtractor.selectTrack(audioSrcIdx)
 
             muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-            val outVideoTrack = muxer.addTrack(videoExtractor.getTrackFormat(videoSrcIdx))
+            val videoFormat = videoExtractor.getTrackFormat(videoSrcIdx)
+            if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION))
+            val outVideoTrack = muxer.addTrack(videoFormat)
             val outAudioTrack = muxer.addTrack(audioExtractor.getTrackFormat(audioSrcIdx))
             muxer.start()
 
             val buffer = ByteBuffer.allocateDirect(1024 * 1024)
             val info = MediaCodec.BufferInfo()
-            copyTrack(videoExtractor, muxer, outVideoTrack, buffer, info)
+            copyTrack(videoExtractor, muxer, outVideoTrack, buffer, info, true)
             copyTrack(audioExtractor, muxer, outAudioTrack, buffer, info)
             muxer.stop()
             return outputFile
@@ -265,20 +267,24 @@ object FastMp4Muxer {
         }
     }
 
+    internal fun shouldWriteSample(size: Int, pts: Long, lastPts: Long, isVideo: Boolean): Boolean =
+        size > 0 && pts >= 0 && (isVideo || pts > lastPts)
+
     private fun copyTrack(
         extractor: MediaExtractor,
         muxer: MediaMuxer,
         trackIndex: Int,
         buffer: ByteBuffer,
         info: MediaCodec.BufferInfo,
+        isVideo: Boolean = false,
     ) {
         var lastPts = -1L
         while (true) {
             buffer.clear()
             val sampleSize = extractor.readSampleData(buffer, 0)
             if (sampleSize < 0) break
-            val pts = extractor.sampleTime.coerceAtLeast(0L)
-            if (pts >= lastPts) {
+            val pts = extractor.sampleTime
+            if (shouldWriteSample(sampleSize, pts, lastPts, isVideo)) {
                 info.offset = 0
                 info.size = sampleSize
                 info.presentationTimeUs = pts

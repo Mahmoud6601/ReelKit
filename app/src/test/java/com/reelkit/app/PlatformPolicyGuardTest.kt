@@ -106,4 +106,11 @@ class PlatformPolicyGuardTest {
             assertEquals(url, LinkCheckResult.Invalid, PlatformPolicyGuard.check(url))
         }
     }
+    @Test fun extractorFallbackCannotSubstituteDashForProgressiveOrAcceptBlockedCdn() {
+        val parser = com.reelkit.app.links.PublicLinkExtractor
+        val facebook = com.reelkit.app.links.LinkPlatform.FACEBOOK
+        assertNull(parser.progressiveFallback("""{"representations":[{"base_url":"https://cdn.test/video-only.mp4"}]}""", facebook))
+        assertNull(parser.progressiveFallback("""{"browser_native_hd_url":"https://googlevideo.com/blocked.mp4"}""", facebook))
+        assertEquals("https://cdn.test/hd.mp4", parser.progressiveFallback("""{"browser_native_sd_url":"https://cdn.test/sd.mp4","browser_native_hd_url":"https://cdn.test/hd.mp4"}""", facebook))
+    }
 }

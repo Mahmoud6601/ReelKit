@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -120,6 +122,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -317,8 +320,14 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
             confirmButton = {
                 TextButton(onClick = {
                     if (Build.VERSION.SDK_INT >= 30 && uri.authority == MediaStore.AUTHORITY) {
-                        val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(uri))
-                        deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                        runCatching {
+                            val safeUri = MediaStoreSaver.resolveMediaStoreDeleteUri(context, uri) ?: error(context.getString(R.string.error_generic))
+                            val request = MediaStore.createDeleteRequest(context.contentResolver, listOf(safeUri))
+                            deleteLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                        }.onFailure {
+                            deleteOriginal = null
+                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.error_generic)) }
+                        }
                     } else {
                         scope.launch(Dispatchers.IO) {
                             runCatching {
@@ -379,7 +388,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
         var confirmDelete by remember(item.id) { mutableStateOf(false) }
         var sheetError by remember(item.id) { mutableStateOf<String?>(null) }
         ModalBottomSheet(onDismissRequest = { selectedId = null }) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (item.mediaType == MediaType.VIDEO || item.mediaType == MediaType.AUDIO) {
                     VideoPlayerCard(item.uriString.toUri())
                 } else {
@@ -435,6 +444,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                             onClick = {
                                 scope.launch {
                                     container.database.mediaDao().moveToCollection(item.id, c.id)
+                                    (context as? android.app.Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
                                     snackbarHostState.showSnackbar(context.getString(R.string.saved_to_collection))
                                 }
                             },
@@ -463,6 +473,10 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                         scope.launch {
                             sheetError = null
                             runCatching {
+                                if (container.preferences.preferences.first().vaultPinHash == null) {
+                                    onOpenTool("vault", item.filePath?.let(::File)?.let { MediaStoreSaver.prepareShareUri(context, it) } ?: item.uriString.toUri())
+                                    return@launch
+                                }
                                 val (source, tempSource, output) = withContext(Dispatchers.IO) {
                                     val existingFile = item.filePath?.let(::File)?.takeIf { it.isFile }
                                     val ext = when (item.mediaType) {
@@ -505,10 +519,12 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                 }
                                 withContext(Dispatchers.IO) { item.filePath?.let(::File)?.takeIf { it.isFile }?.delete() }
                                 val origUri = item.uriString.toUri()
-                                if (origUri.authority == MediaStore.AUTHORITY) {
-                                    deleteOriginal = origUri
+                                val deletableMediaUri = MediaStoreSaver.resolveMediaStoreDeleteUri(context, origUri)
+                                if (deletableMediaUri != null) {
+                                    deleteOriginal = deletableMediaUri
                                 }
                                 selectedId = null
+                                (context as? android.app.Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
                                 snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
                             }.onFailure {
                                 sheetError = it.message
@@ -526,7 +542,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                         val openUri = item.filePath?.let(::File)?.takeIf { it.isFile }?.let {
                                             MediaStoreSaver.prepareShareUri(context, it)
                                         } ?: item.uriString.toUri()
-                                        onOpenTool(route, openUri)
+                                        com.reelkit.app.ads.AdManager.showInterstitialBeforeAction(context) { onOpenTool(route, openUri) }
                                         selectedId = null
                                     }
                                 },
