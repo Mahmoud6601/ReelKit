@@ -13,6 +13,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun canFallbackToAdsOnUmpError(
+    isDebug: Boolean,
+    bannerId: String,
+    interstitialId: String,
+    rewardedId: String,
+    consentNotRequired: Boolean,
+): Boolean = isDebug || consentNotRequired || listOf(bannerId, interstitialId, rewardedId).all {
+    it.startsWith("ca-app-pub-3940256099942544/")
+}
+
 object ConsentManager {
     private const val TAG = "ReelKitAds"
     private val mobileAdsInitialized = AtomicBoolean(false)
@@ -45,7 +55,10 @@ object ConsentManager {
             { requestError ->
                 Log.w(TAG, "UMP consent info update failed: ${requestError.message}")
                 refreshAndInit(activity, consentInfo)
-                if (BuildConfig.DEBUG || AdConfig.INTERSTITIAL.startsWith("ca-app-pub-3940256099942544/") || consentInfo.consentStatus == ConsentInformation.ConsentStatus.NOT_REQUIRED) {
+                if (canFallbackToAdsOnUmpError(
+                        BuildConfig.DEBUG, AdConfig.BANNER, AdConfig.INTERSTITIAL, AdConfig.REWARDED,
+                        consentInfo.consentStatus == ConsentInformation.ConsentStatus.NOT_REQUIRED,
+                    )) {
                     _canRequestAds.value = true
                     initializeMobileAdsIfAllowed(activity.applicationContext)
                 }

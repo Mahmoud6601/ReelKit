@@ -6,6 +6,13 @@ import com.reelkit.app.vault.writeVaultIntakeManifest
 import android.app.Activity
 import android.content.ClipboardManager
 import android.net.Uri
+import android.media.MediaMetadataRetriever
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -106,6 +113,40 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+internal suspend fun <T> stagePostSlides(items: List<T>, download: suspend (T) -> File): List<File> {
+    val postSlides = mutableListOf<File>()
+    try {
+        items.forEach { slide -> postSlides.add(download(slide)) }
+    } catch (t: Throwable) {
+        postSlides.forEach { it.delete() }
+        throw t
+    }
+    return postSlides
+}
+
+internal fun readRawDurationMs(normalizedFile: File): Long {
+    val retrieved = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(normalizedFile.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+        } finally { retriever.release() }
+    }.getOrNull()?.takeIf { it > 0L }
+    if (retrieved != null) return retrieved
+    return runCatching {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(normalizedFile.absolutePath)
+            (0 until extractor.trackCount).mapNotNull { index ->
+                runCatching {
+                    val format = extractor.getTrackFormat(index)
+                    if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000L else null
+                }.getOrNull()
+            }.maxOrNull()
+        } finally { extractor.release() }
+    }.getOrNull()?.takeIf { it > 0L } ?: 600_000L
+}
+
 @Composable
 fun LinkSaverScreen(
     container: AppContainer,
@@ -122,6 +163,17 @@ fun LinkSaverScreen(
     var progress by remember { mutableStateOf<DownloadProgress?>(null) }
     var batchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var batchOutputs by remember { mutableStateOf<List<File>>(emptyList()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                output = output?.takeIf { it.isFile }
+                batchOutputs = batchOutputs.filter { it.isFile }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var batchSavedToLibrary by remember(batchOutputs) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var blocked by remember { mutableStateOf(false) }
@@ -190,8 +242,8 @@ fun LinkSaverScreen(
                     runCatching {
                         withContext(Dispatchers.IO) { FastMp4Muxer.muxVideoAndAudio(normalizedFile, tempAudio, muxed) }
                     }.recoverCatching {
-                        val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(normalizedFile)) }
-                        val durMs = (validation as? MediaValidationResult.Valid)?.info?.durationMs ?: 60_000L
+                        if (it is CancellationException) throw it
+                        val durMs = withContext(Dispatchers.IO) { readRawDurationMs(normalizedFile) }
                         Media3Export.replaceAudio(context, Uri.fromFile(normalizedFile), Uri.fromFile(tempAudio), durMs, muxed)
                         muxed
                     }.getOrThrow().also {
@@ -292,7 +344,8 @@ fun LinkSaverScreen(
         launchWithDownloadErrorHandling(clearPicker = false) {
             val downloaded = mutableListOf<File>()
             var lastQuality: String? = null
-            var failedCount = 0
+            var succeededPosts = 0
+            var failedPosts = 0
             try {
                 itemsToFetch.forEachIndexed { idx, item ->
                     batchProgress = (idx + 1) to itemsToFetch.size
@@ -315,7 +368,11 @@ fun LinkSaverScreen(
                                     error(context.getString(R.string.download_failed))
                                 }
                                 if (ext.items.size > 1) {
-                                    ext.items.forEach { slide -> downloaded.add(downloadSingleToFile(slide.mediaUrl, null, slide.referer, slide.cookies, slide.userAgent, slide.mediaKind)) }
+                                    val postSlides = stagePostSlides(ext.items) { slide ->
+                                        downloadSingleToFile(slide.mediaUrl, null, slide.referer, slide.cookies, slide.userAgent, slide.mediaKind)
+                                    }
+                                    downloaded.addAll(postSlides)
+                                    succeededPosts++
                                     return@forEachIndexed
                                 }
                                 if (!ext.fallbackRequired && ext.mediaUrl.isNotBlank()) {
@@ -333,17 +390,21 @@ fun LinkSaverScreen(
                         val savedFile = downloadSingleToFile(mUrl, aUrl, ref, ck, ua, kind, progressive)
                         downloaded.add(savedFile)
                         lastQuality = qLabel
+                        succeededPosts++
                     }.onFailure {
                         if (it is kotlinx.coroutines.CancellationException) throw it
                         if (itemsToFetch.size == 1) throw it
-                        failedCount++
+                        failedPosts++
                     }
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 downloaded.forEach { it.delete() }
                 throw cancelled
             }
-            if (failedCount > 0) error = context.getString(R.string.saved_partial_error, downloaded.size, itemsToFetch.size)
+            if (failedPosts > 0) {
+                error = if (downloaded.isNotEmpty()) context.getString(R.string.saved_partial_error, succeededPosts, itemsToFetch.size)
+                else context.getString(R.string.download_failed)
+            }
             if (downloaded.size == 1) {
                 output = downloaded.first()
                 outputQualityLabel = lastQuality
@@ -361,8 +422,6 @@ fun LinkSaverScreen(
             runCatching {
                 if (inVault && container.preferences.preferences.first().vaultPinHash == null) {
                     val manifest = withContext(Dispatchers.IO) { writeVaultIntakeManifest(context, batchOutputs.map { VaultIntakeItem(Uri.fromFile(it).toString(), listOf(it.absolutePath)) }) }
-                    batchOutputs = emptyList()
-                    output = null
                     onOpenTool("vault", Uri.fromFile(manifest))
                     return@launch
                 }
@@ -978,7 +1037,6 @@ fun LinkSaverScreen(
                                 runCatching {
                                     if (container.preferences.preferences.first().vaultPinHash == null) {
                                         val manifest = withContext(Dispatchers.IO) { writeVaultIntakeManifest(context, listOf(VaultIntakeItem(Uri.fromFile(file).toString(), listOf(file.absolutePath)))) }
-                                        output = null
                                         onOpenTool("vault", Uri.fromFile(manifest))
                                         return@launch
                                     }

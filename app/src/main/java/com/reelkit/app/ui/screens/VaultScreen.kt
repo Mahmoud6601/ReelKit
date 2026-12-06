@@ -5,6 +5,8 @@ import com.reelkit.app.vault.VaultIntakeManifest
 import com.reelkit.app.vault.writeVaultIntakeManifest
 import android.app.Activity
 import android.net.Uri
+import android.os.StatFs
+import com.reelkit.app.vault.consumeVaultIntake
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.MediaStore
@@ -216,28 +218,41 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
         scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
     }
     LaunchedEffect(unlocked, queuedImport) {
-        if (unlocked && queuedImport != null) {
-            val incoming = queuedImport ?: return@LaunchedEffect
-            queuedImport = null
-            runCatching {
-                val batchFile = incoming.takeIf { it.scheme == "file" && it.path?.endsWith(".rki") == true }?.path?.let(::File)
-                    ?.takeIf { file -> listOf("vault_intake", "downloads").any { file.canonicalFile.parentFile == File(context.cacheDir, it).canonicalFile } }
+        if (unlocked) {
+            val sources = File(context.cacheDir, "vault_intake")
+                .listFiles { f -> f.isFile && f.extension == "rki" }.orEmpty().sortedBy { it.name }
+                .map { Uri.fromFile(it) }.plus(listOfNotNull(queuedImport))
+                .distinctBy { incoming ->
+                    if (incoming.scheme == "file") incoming.path?.let { File(it).canonicalPath } else incoming.toString()
+                }
+            for (incoming in sources) {
                 try {
-                    val imports = if (batchFile != null) withContext(Dispatchers.IO) {
+                    val batchFile = incoming.takeIf { it.scheme == "file" && it.path?.endsWith(".rki") == true }?.path?.let(::File)
+                        ?.takeIf { file -> listOf("vault_intake", "downloads").any { file.canonicalFile.parentFile == File(context.cacheDir, it).canonicalFile } }
+                    val imports: List<VaultIntakeItem> = if (batchFile != null) withContext(Dispatchers.IO) {
                         val text = batchFile.readText()
                         if (text.trimStart().startsWith("{")) kotlinx.serialization.json.Json.decodeFromString<VaultIntakeManifest>(text).items
                         else text.lineSequence().filter { it.isNotBlank() }.map { VaultIntakeItem(it) }.toList()
                     } else listOf(VaultIntakeItem(incoming.toString()))
-                    imports.forEach { entry ->
+                    consumeVaultIntake(imports, batchFile) { entry ->
                         runWithVaultKey { importEncrypted(context, container, Uri.parse(entry.sourceUriOrPath)) }
-                        withContext(Dispatchers.IO) { entry.deleteFilePathsAfterImport.forEach { File(it).delete() } }
+                        withContext(Dispatchers.IO) {
+                            entry.deleteFilePathsAfterImport.forEach { path ->
+                                val file = File(path)
+                                check(!file.exists() || file.delete()) { "Could not delete imported source" }
+                            }
+                        }
                         entry.sourceLibraryMediaId?.let { container.database.mediaDao().delete(it) }
                         entry.mediaStoreDeleteUri?.let { pendingOriginals = pendingOriginals + Uri.parse(it) }
                     }
-                } finally { batchFile?.delete() }
-                com.reelkit.app.ads.AdManager.maybeShowInterstitial(context)
-                snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
-            }.onFailure { error = it.message }
+                    com.reelkit.app.ads.AdManager.maybeShowInterstitial(context)
+                    snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    error = t.message
+                }
+            }
+            queuedImport = null
         }
     }
 
@@ -1183,6 +1198,16 @@ internal fun cleanVaultRestoredName(
 
 private suspend fun importEncrypted(context: android.content.Context, container: AppContainer, uri: Uri) = withContext(Dispatchers.IO) {
     val sourceFile = uri.takeIf { it.scheme == "file" }?.path?.let(::File)
+    val sourceSize = sourceFile?.length() ?: runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0).takeIf { it >= 0L } else null
+        }
+    }.getOrNull() ?: runCatching {
+        context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
+    }.getOrNull() ?: 0L
+    if (StatFs(context.filesDir.absolutePath).availableBytes < sourceSize.coerceAtLeast(0L) + 8L * 1024 * 1024) {
+        throw IllegalStateException(context.getString(R.string.media_no_space))
+    }
     val name = sourceFile?.name ?: context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) cursor.getString(0) else null
     } ?: "private_media"

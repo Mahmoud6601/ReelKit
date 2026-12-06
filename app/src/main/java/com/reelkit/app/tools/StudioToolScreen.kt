@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -90,6 +91,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+internal fun requiredWorkingSpaceBytes(route: ReelKitRoute, inputSizeBytes: Long, targetCompressMb: Int = 15): Long = when (route) {
+    ReelKitRoute.FrameGrabber -> 16L * 1024 * 1024
+    ReelKitRoute.AudioExtractor -> minOf(inputSizeBytes.coerceAtLeast(1L), 32L * 1024 * 1024)
+    ReelKitRoute.VideoCompressor -> targetCompressMb.coerceAtLeast(5).toLong() * 1024L * 1024L + 16L * 1024 * 1024
+    else -> inputSizeBytes.coerceAtLeast(0L) + 16L * 1024 * 1024
+}
+
 @Composable
 fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: Uri?, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -149,12 +157,21 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
     fun launchTool() {
         val source = uri ?: return
         val metadata = info ?: return
+        val estimatedTargetMb = if (route == ReelKitRoute.VideoCompressor) {
+            val targetBytes = CompressionCalculator.calculate(metadata.durationMs, metadata.sizeBytes, metadata.width, metadata.height, preset, customMb).targetBytes
+            ((targetBytes + 1024 * 1024 - 1) / (1024 * 1024)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        } else 15
+        if (StatFs(context.cacheDir.absolutePath).availableBytes < requiredWorkingSpaceBytes(route, metadata.sizeBytes, estimatedTargetMb)) {
+            toolNotice = context.getString(R.string.media_no_space)
+            return
+        }
         val extension = when (route) {
             ReelKitRoute.FrameGrabber -> if (png) ".png" else ".jpg"
             ReelKitRoute.AudioExtractor -> if (audioOnly) ".mp3" else ".m4a"
             else -> ".mp4"
         }
-        val out = File(context.cacheDir, "reelkit_${System.currentTimeMillis()}$extension")
+        val workingDirectory = File(context.cacheDir, "studio_tmp").apply { mkdirs() }
+        val out = File(workingDirectory, "reelkit_${System.currentTimeMillis()}$extension")
         outputs = emptyList()
         chosenKind = when (route) {
             ReelKitRoute.FrameGrabber -> SavedMediaKind.IMAGE
@@ -201,7 +218,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                     if (!MediaValidator.hasEnoughSpaceForOutput(metadata.availableBytes, metadata.sizeBytes, metadata.sizeBytes)) {
                         error(context.getString(R.string.media_no_space))
                     }
-                    val partFiles = segments.mapIndexed { index, _ -> File(context.cacheDir, "${out.nameWithoutExtension}_part${index + 1}.mp4") }
+                    val partFiles = segments.mapIndexed { index, _ -> File(workingDirectory, "${out.nameWithoutExtension}_part${index + 1}.mp4") }
                     outputs = partFiles
                     segmentRanges = segments
                     producedFiles = partFiles

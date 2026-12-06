@@ -56,7 +56,8 @@ object MediaValidator {
             else {
                 val available = listOf(context.cacheDir, context.filesDir)
                     .minOfOrNull { dir -> runCatching { StatFs(dir.absolutePath).availableBytes }.getOrDefault(0L) } ?: 0L
-                if (!hasEnoughSpace(available, size)) MediaValidationResult.Invalid(MediaValidationError.NO_SPACE)
+                val baselineRequired = minOf(size, 32L * 1024 * 1024)
+                if (!hasEnoughSpace(available, baselineRequired)) MediaValidationResult.Invalid(MediaValidationError.NO_SPACE)
                 else if (duration <= 0L) MediaValidationResult.Invalid(MediaValidationError.INVALID_METADATA)
                 else MediaValidationResult.Valid(MediaMetadataInfo(uri, size, duration, width, height, rotation, video != null, audio != null, video, audio, fps, bitrate, available))
             }

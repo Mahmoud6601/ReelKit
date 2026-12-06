@@ -34,7 +34,7 @@ class ReelKitApplication : Application() {
                 }
             }
             val outputCutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-            listOf("downloads", "status_tmp", "vault_intake", "stickers_tmp", "voice_tmp").forEach { directory ->
+            listOf("downloads", "status_tmp", "vault_intake", "stickers_tmp", "voice_tmp", "studio_tmp").forEach { directory ->
                 File(cacheDir, directory).listFiles()?.forEach { file ->
                     if (file.lastModified() < outputCutoff) file.deleteRecursively()
                 }

@@ -4,6 +4,15 @@ import android.app.Activity
 import android.content.ContextWrapper
 import android.graphics.Matrix
 import com.reelkit.app.ads.AdManager
+import com.reelkit.app.ads.canFallbackToAdsOnUmpError
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import com.reelkit.app.service.MediaProcessingService
 import com.reelkit.app.ads.findActivity
 import com.reelkit.app.vault.*
 import com.reelkit.app.whatsapp.stickers.exifTransformMatrix
@@ -57,5 +66,80 @@ class Pass3AndroidPolicyTest {
             assertEquals(entries, Json.decodeFromString<VaultIntakeManifest>(file.readText()).items)
             assertEquals(entries, Json.decodeFromString<VaultIntakeManifest>(Json.encodeToString(VaultIntakeManifest(entries))).items)
         } finally { file.delete() }
+    }
+
+    @Test fun duplicateOnboardingManifestReusesSamePathsButKeepsDifferentBatches() {
+        val context = RuntimeEnvironment.getApplication()
+        val items = listOf(VaultIntakeItem("file:///pass4_a.mp4", listOf("/pass4_a.mp4")), VaultIntakeItem("file:///pass4_b.mp4"))
+        val first = writeVaultIntakeManifest(context, items)
+        val duplicate = writeVaultIntakeManifest(context, items.reversed())
+        val different = writeVaultIntakeManifest(context, items.take(1))
+        try {
+            assertEquals(first.canonicalPath, duplicate.canonicalPath)
+            assertNotEquals(first.canonicalPath, different.canonicalPath)
+            assertEquals(items, Json.decodeFromString<VaultIntakeManifest>(first.readText()).items)
+        } finally { first.delete(); different.delete() }
+    }
+
+    @Test fun mixedProductionBannerCannotBypassConsentFailure() {
+        val test = "ca-app-pub-3940256099942544/123"
+        assertFalse(canFallbackToAdsOnUmpError(false, "ca-app-pub-production/banner", test, test, false))
+    }
+
+    @Test fun bothServiceTimeoutOverloadsAreDeclared() {
+        assertNotNull(MediaProcessingService::class.java.getDeclaredMethod("onTimeout", Int::class.javaPrimitiveType))
+        assertNotNull(MediaProcessingService::class.java.getDeclaredMethod("onTimeout", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun interstitialGateRejectsConcurrentAttemptAndReleasesOnEarlyReturn() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val activity = Robolectric.buildActivity(Activity::class.java).get()
+            AdManager.showingInterstitial.set(true)
+            assertFalse(AdManager.maybeShowInterstitial(activity))
+            assertTrue(AdManager.showingInterstitial.get())
+            AdManager.showingInterstitial.set(false)
+            assertFalse(AdManager.maybeShowInterstitial(activity))
+            assertFalse(AdManager.showingInterstitial.get())
+        } finally {
+            AdManager.showingInterstitial.set(false)
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun actionGateRejectsReentrantLaunchAndRecoversAfterThrownAction() {
+        val context = RuntimeEnvironment.getApplication()
+        var calls = 0
+        runBlocking {
+            AdManager.showInterstitialBeforeAction(context) {
+                calls++
+                runBlocking { AdManager.showInterstitialBeforeAction(context) { calls++ } }
+            }
+            assertEquals(1, calls)
+            try {
+                AdManager.showInterstitialBeforeAction(context) { throw IllegalStateException("share failed") }
+                fail("expected action failure")
+            } catch (_: IllegalStateException) { }
+            AdManager.showInterstitialBeforeAction(context) { calls++ }
+        }
+        assertEquals(2, calls)
+    }
+
+    @Test fun preexistingDuplicateIntakesArePrunedWithoutTouchingOtherFiles() {
+        val context = RuntimeEnvironment.getApplication()
+        val items = listOf(VaultIntakeItem("file:///pass4_duplicate_prune.mp4"))
+        val first = writeVaultIntakeManifest(context, items)
+        val duplicate = java.io.File(first.parentFile, "zz_duplicate.rki").apply { writeText(first.readText()) }
+        val malformed = java.io.File(first.parentFile, "malformed.rki").apply { writeText("not json") }
+        try {
+            assertEquals(first.canonicalPath, writeVaultIntakeManifest(context, items).canonicalPath)
+            assertFalse(duplicate.exists())
+            assertTrue(malformed.exists())
+        } finally { first.delete(); duplicate.delete(); malformed.delete() }
+    }
+
+    @Test fun rawDurationFallsBackToTenMinutesWhenMetadataIsUnavailable() {
+        assertEquals(600_000L, com.reelkit.app.links.readRawDurationMs(java.io.File(RuntimeEnvironment.getApplication().cacheDir, "missing_pass4.mp4")))
     }
 }

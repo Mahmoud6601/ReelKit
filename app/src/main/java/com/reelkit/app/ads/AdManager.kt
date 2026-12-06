@@ -46,6 +46,8 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 import com.reelkit.app.ReelKitApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -181,7 +183,10 @@ object AdManager {
     @Volatile internal var sessionShownCount: Int = 0
     @Volatile private var preloadedInterstitial: InterstitialAd? = null
     @Volatile private var loadingInterstitial = false
-    @Volatile private var showingInterstitial = false
+    internal val showingInterstitial = AtomicBoolean(false)
+    private val actionGate = AtomicBoolean(false)
+    private val mainScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    private val ioScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     @Volatile internal var lastDismissedAtMs: Long = 0L
     @Volatile private var interstitialRetryCount = 0
     @Volatile private var preloadedRewarded: RewardedAd? = null
@@ -215,7 +220,7 @@ object AdManager {
         val appContext = context.applicationContext
         if (!ConsentManager.canRequestAds.value || preloadedInterstitial != null || loadingInterstitial || !isOnline(appContext)) return
         loadingInterstitial = true
-        CoroutineScope(Dispatchers.Main.immediate).launch {
+        mainScope.launch {
             InterstitialAd.load(
                 appContext,
                 AdConfig.INTERSTITIAL,
@@ -234,7 +239,7 @@ object AdManager {
                         Log.w(TAG, "Interstitial preload failed: ${error.message}")
                         if (interstitialRetryCount < 2 && isOnline(appContext)) {
                             val retry = ++interstitialRetryCount
-                            CoroutineScope(Dispatchers.Main.immediate).launch {
+                            mainScope.launch {
                                 delay(if (retry == 1) 5_000L else 15_000L)
                                 preloadInterstitial(appContext)
                             }
@@ -249,7 +254,7 @@ object AdManager {
         val appContext = context.applicationContext
         if (!ConsentManager.canRequestAds.value || preloadedRewarded != null || loadingRewarded || !isOnline(appContext)) return
         loadingRewarded = true
-        CoroutineScope(Dispatchers.Main.immediate).launch {
+        mainScope.launch {
             RewardedAd.load(
                 appContext,
                 AdConfig.REWARDED,
@@ -272,103 +277,113 @@ object AdManager {
     }
 
     suspend fun showInterstitialBeforeAction(context: Context, action: () -> Unit) {
-        maybeShowInterstitial(context)
-        action()
+        if (!actionGate.compareAndSet(false, true)) return
+        try {
+            maybeShowInterstitial(context)
+            action()
+        } finally {
+            actionGate.set(false)
+        }
     }
 
     suspend fun maybeShowInterstitial(context: Context): Boolean = context.findActivity()?.let { maybeShowInterstitial(it) } ?: false
 
     suspend fun maybeShowInterstitial(activity: Activity): Boolean = withContext(Dispatchers.Main.immediate) {
-        if (showingInterstitial || !ConsentManager.canRequestAds.value || activity.isFinishing || activity.isDestroyed) return@withContext false
-        val app = activity.application as? ReelKitApplication ?: return@withContext false
-        val online = isOnline(activity)
-        val now = System.currentTimeMillis()
-        val storedLastShown = app.container.preferences.preferences.first().lastInterstitialTimestampMs
-        val lastShown = maxOf(lastDismissedAtMs, if (BuildConfig.DEBUG) (storedLastShown.takeIf { it >= sessionStartMs } ?: 0L) else storedLastShown)
-        if (!shouldShowInterstitial(
-                nowMs = now,
-                lastShownMs = lastShown,
-                cooldownMs = AdConfig.INTERSTITIAL_COOLDOWN_MS,
-                hasLoadedAd = true,
-                isOnline = online,
-                sessionShownCount = sessionShownCount,
-                maxPerSession = MAX_INTERSTITIALS_PER_SESSION,
-                sessionStartMs = sessionStartMs,
-                gracePeriodMs = FIRST_LAUNCH_GRACE_MS,
-            )
-        ) {
-            if (preloadedInterstitial == null && online) preloadInterstitial(activity)
-            return@withContext false
-        }
-        if (preloadedInterstitial == null) {
-            preloadInterstitial(activity)
-            val deadline = android.os.SystemClock.elapsedRealtime() + 2_500L
-            while (preloadedInterstitial == null && loadingInterstitial && !activity.isFinishing && !activity.isDestroyed && android.os.SystemClock.elapsedRealtime() < deadline) delay(100L)
-        }
-        if (showingInterstitial || activity.isFinishing || activity.isDestroyed) return@withContext false
-        val ad = preloadedInterstitial ?: return@withContext false
-        preloadedInterstitial = null
-        showingInterstitial = true
-        suspendCancellableCoroutine { continuation ->
-            val handler = android.os.Handler(android.os.Looper.getMainLooper())
-            var showed = false
-            val watchdog = Runnable {
-                if (!showed && continuation.isActive) {
-                    showingInterstitial = false
-                    Log.w(TAG, "Interstitial show timed out before callback; continuing action")
-                    preloadInterstitial(activity)
-                    continuation.resume(false)
-                }
+        if (!showingInterstitial.compareAndSet(false, true)) return@withContext false
+        var handedToCallback = false
+        try {
+            if (!ConsentManager.canRequestAds.value || activity.isFinishing || activity.isDestroyed) return@withContext false
+            val app = activity.application as? ReelKitApplication ?: return@withContext false
+            val online = isOnline(activity)
+            val now = System.currentTimeMillis()
+            val storedLastShown = app.container.preferences.preferences.first().lastInterstitialTimestampMs
+            val lastShown = maxOf(lastDismissedAtMs, if (BuildConfig.DEBUG) (storedLastShown.takeIf { it >= sessionStartMs } ?: 0L) else storedLastShown)
+            if (!shouldShowInterstitial(
+                    nowMs = now,
+                    lastShownMs = lastShown,
+                    cooldownMs = AdConfig.INTERSTITIAL_COOLDOWN_MS,
+                    hasLoadedAd = true,
+                    isOnline = online,
+                    sessionShownCount = sessionShownCount,
+                    maxPerSession = MAX_INTERSTITIALS_PER_SESSION,
+                    sessionStartMs = sessionStartMs,
+                    gracePeriodMs = FIRST_LAUNCH_GRACE_MS,
+                )
+            ) {
+                if (preloadedInterstitial == null && online) preloadInterstitial(activity)
+                return@withContext false
             }
-            val lifecycleOwner = activity as? androidx.lifecycle.LifecycleOwner
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_DESTROY && continuation.isActive) {
-                    showingInterstitial = false
-                    handler.removeCallbacks(watchdog)
-                    continuation.resume(false)
-                }
+            val ad = preloadedInterstitial ?: run {
+                if (online) preloadInterstitial(activity)
+                return@withContext false
             }
-            lifecycleOwner?.lifecycle?.addObserver(observer)
-            ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdShowedFullScreenContent() {
-                    showed = true
+            if (activity.isFinishing || activity.isDestroyed) return@withContext false
+            preloadedInterstitial = null
+            suspendCancellableCoroutine { continuation ->
+                val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                val released = AtomicBoolean(false)
+                var showed = false
+                val lifecycleOwner = activity as? androidx.lifecycle.LifecycleOwner
+                lateinit var watchdog: Runnable
+                lateinit var observer: LifecycleEventObserver
+                fun release(): Boolean {
+                    // A late callback from an expired ad must not unlock a newer ad.
+                    if (!released.compareAndSet(false, true)) return false
+                    showingInterstitial.set(false)
                     handler.removeCallbacks(watchdog)
-                    sessionShownCount++
+                    mainScope.launch {
+                        lifecycleOwner?.lifecycle?.removeObserver(observer)
+                        ad.fullScreenContentCallback = null
+                    }
+                    return true
+                }
+                watchdog = Runnable {
+                    if (!showed && release()) {
+                        Log.w(TAG, "Interstitial show timed out before callback; continuing action")
+                        preloadInterstitial(activity)
+                        if (continuation.isActive) continuation.resume(false)
+                    }
+                }
+                observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_DESTROY && release()) {
+                        if (continuation.isActive) continuation.resume(false)
+                    }
+                }
+                lifecycleOwner?.lifecycle?.addObserver(observer)
+                ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                    override fun onAdShowedFullScreenContent() {
+                        if (released.get()) return
+                        showed = true
+                        handler.removeCallbacks(watchdog)
+                        sessionShownCount++
+                    }
 
-                }
+                    override fun onAdDismissedFullScreenContent() {
+                        if (!release()) return
+                        val dismissedAt = System.currentTimeMillis()
+                        lastDismissedAtMs = dismissedAt
+                        ioScope.launch { app.container.preferences.setLastInterstitialTimestamp(dismissedAt) }
+                        preloadInterstitial(activity)
+                        if (continuation.isActive) continuation.resume(true)
+                    }
 
-                override fun onAdDismissedFullScreenContent() {
-                    showingInterstitial = false
-                    val dismissedAt = System.currentTimeMillis()
-                    lastDismissedAtMs = dismissedAt
-                    CoroutineScope(Dispatchers.IO).launch { app.container.preferences.setLastInterstitialTimestamp(dismissedAt) }
-                    handler.removeCallbacks(watchdog)
-                    lifecycleOwner?.lifecycle?.removeObserver(observer)
-                    preloadInterstitial(activity)
-                    if (continuation.isActive) continuation.resume(true)
+                    override fun onAdFailedToShowFullScreenContent(error: AdError) {
+                        if (!release()) return
+                        preloadInterstitial(activity)
+                        if (continuation.isActive) continuation.resume(false)
+                    }
                 }
-
-                override fun onAdFailedToShowFullScreenContent(error: AdError) {
-                    showingInterstitial = false
-                    handler.removeCallbacks(watchdog)
-                    lifecycleOwner?.lifecycle?.removeObserver(observer)
-                    preloadInterstitial(activity)
-                    if (continuation.isActive) continuation.resume(false)
+                continuation.invokeOnCancellation { release() }
+                if (continuation.isActive) {
+                    handler.postDelayed(watchdog, 5_000L)
+                    handedToCallback = true
+                    try { ad.show(activity) } catch (_: Exception) {
+                        if (release() && continuation.isActive) continuation.resume(false)
+                    }
                 }
             }
-            continuation.invokeOnCancellation {
-                showingInterstitial = false
-                handler.removeCallbacks(watchdog)
-                lifecycleOwner?.lifecycle?.removeObserver(observer)
-                ad.fullScreenContentCallback = null
-            }
-            handler.postDelayed(watchdog, 5_000L)
-            try { ad.show(activity) } catch (_: Exception) {
-                showingInterstitial = false
-                handler.removeCallbacks(watchdog)
-                lifecycleOwner?.lifecycle?.removeObserver(observer)
-                if (continuation.isActive) continuation.resume(false)
-            }
+        } finally {
+            if (!handedToCallback) showingInterstitial.set(false)
         }
     }
 

@@ -225,6 +225,18 @@ class StreamingDownloader {
 }
 
 object FastMp4Muxer {
+    internal fun computeMuxBufferSize(videoMaxInput: Int, audioMaxInput: Int): Int =
+        maxOf(videoMaxInput, audioMaxInput, 2 * 1024 * 1024).coerceAtMost(32 * 1024 * 1024)
+
+    internal fun computePtsOffsets(videoFirstPts: Long, audioFirstPts: Long): Pair<Long, Long> {
+        val vStart = videoFirstPts.coerceAtLeast(0L)
+        val aStart = audioFirstPts.coerceAtLeast(0L)
+        return if (kotlin.math.abs(vStart - aStart) <= 5_000_000L) {
+            val shared = minOf(vStart, aStart)
+            shared to shared
+        } else vStart to aStart
+    }
+
     fun hasAudioTrack(file: File): Boolean {
         var extractor: MediaExtractor? = null
         return try {
@@ -257,13 +269,47 @@ object FastMp4Muxer {
             val videoFormat = videoExtractor.getTrackFormat(videoSrcIdx)
             if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION))
             val outVideoTrack = muxer.addTrack(videoFormat)
-            val outAudioTrack = muxer.addTrack(audioExtractor.getTrackFormat(audioSrcIdx))
+            val audioFormat = audioExtractor.getTrackFormat(audioSrcIdx)
+            val outAudioTrack = muxer.addTrack(audioFormat)
             muxer.start()
 
-            val buffer = ByteBuffer.allocateDirect(1024 * 1024)
+            fun maxInput(format: MediaFormat): Int = runCatching {
+                if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE) else 0
+            }.getOrDefault(0)
+            val bufferSize = computeMuxBufferSize(maxInput(videoFormat), maxInput(audioFormat))
+            val buffer = try { ByteBuffer.allocateDirect(bufferSize) } catch (_: OutOfMemoryError) { ByteBuffer.allocate(bufferSize) }
             val info = MediaCodec.BufferInfo()
-            copyTrack(videoExtractor, muxer, outVideoTrack, buffer, info, true)
-            copyTrack(audioExtractor, muxer, outAudioTrack, buffer, info)
+            fun skipPreRoll(extractor: MediaExtractor): Boolean {
+                while (extractor.sampleTime < 0L) {
+                    if (!extractor.advance()) return false
+                }
+                return true
+            }
+            var videoActive = skipPreRoll(videoExtractor)
+            var audioActive = skipPreRoll(audioExtractor)
+            val (videoOffset, audioOffset) = computePtsOffsets(videoExtractor.sampleTime, audioExtractor.sampleTime)
+            var lastVideoPts = -1L
+            var lastAudioPts = -1L
+            while (videoActive || audioActive) {
+                val isVideo = videoActive && (!audioActive || videoExtractor.sampleTime - videoOffset <= audioExtractor.sampleTime - audioOffset)
+                val extractor = if (isVideo) videoExtractor else audioExtractor
+                val offset = if (isVideo) videoOffset else audioOffset
+                val lastPts = if (isVideo) lastVideoPts else lastAudioPts
+                buffer.clear()
+                val sampleSize = extractor.readSampleData(buffer, 0)
+                val normalizedPts = extractor.sampleTime - offset
+                if (shouldWriteSample(sampleSize, normalizedPts, lastPts, isVideo)) {
+                    info.offset = 0
+                    info.size = sampleSize
+                    info.presentationTimeUs = normalizedPts
+                    @Suppress("DEPRECATION")
+                    info.flags = if ((extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
+                    muxer.writeSampleData(if (isVideo) outVideoTrack else outAudioTrack, buffer, info)
+                    if (isVideo) lastVideoPts = normalizedPts else lastAudioPts = normalizedPts
+                }
+                val active = sampleSize >= 0 && extractor.advance()
+                if (isVideo) videoActive = active else audioActive = active
+            }
             muxer.stop()
             return outputFile
         } catch (t: Throwable) {
@@ -279,31 +325,4 @@ object FastMp4Muxer {
     internal fun shouldWriteSample(size: Int, pts: Long, lastPts: Long, isVideo: Boolean): Boolean =
         size > 0 && pts >= 0 && (isVideo || pts > lastPts)
 
-    private fun copyTrack(
-        extractor: MediaExtractor,
-        muxer: MediaMuxer,
-        trackIndex: Int,
-        buffer: ByteBuffer,
-        info: MediaCodec.BufferInfo,
-        isVideo: Boolean = false,
-    ) {
-        var lastPts = -1L
-        while (true) {
-            buffer.clear()
-            val sampleSize = extractor.readSampleData(buffer, 0)
-            if (sampleSize < 0) break
-            val pts = extractor.sampleTime
-            if (shouldWriteSample(sampleSize, pts, lastPts, isVideo)) {
-                info.offset = 0
-                info.size = sampleSize
-                info.presentationTimeUs = pts
-                val rawFlags = extractor.sampleFlags
-                @Suppress("DEPRECATION")
-                info.flags = if ((rawFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
-                muxer.writeSampleData(trackIndex, buffer, info)
-                lastPts = pts
-            }
-            if (!extractor.advance()) break
-        }
-    }
 }

@@ -102,7 +102,11 @@ class MediaProcessingService : Service() {
         foregroundStarted = true
     }
 
-    override fun onTimeout(startId: Int, fgsType: Int) {
+    override fun onTimeout(startId: Int) { handleTimeout(startId) }
+
+    override fun onTimeout(startId: Int, fgsType: Int) { handleTimeout(startId) }
+
+    private fun handleTimeout(startId: Int) {
         serviceScope.launch {
             runCatching {
                 (application as com.reelkit.app.ReelKitApplication).container.processingJobs.cancel()

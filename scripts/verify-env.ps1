@@ -205,10 +205,13 @@ foreach ($toolName in @('git', 'codex')) {
         if (-not (Test-Path -LiteralPath $codexCandidate)) {
             $codexPackage = Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($codexPackage) {
-                $codexCandidate = Join-Path $codexPackage.InstallLocation 'app\bin\codex.exe'
+                $codexCandidate = @('app\resources\codex.exe', 'app\bin\codex.exe') |
+                    ForEach-Object { Join-Path $codexPackage.InstallLocation $_ } |
+                    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+                    Select-Object -First 1
             }
         }
-        if (Test-Path -LiteralPath $codexCandidate) { $tool = [pscustomobject]@{ Source = $codexCandidate } }
+        if ($codexCandidate -and (Test-Path -LiteralPath $codexCandidate -PathType Leaf)) { $tool = [pscustomobject]@{ Source = $codexCandidate } }
     }
     if (-not $tool) {
         Add-Check FAIL "$toolName was not found on Path."

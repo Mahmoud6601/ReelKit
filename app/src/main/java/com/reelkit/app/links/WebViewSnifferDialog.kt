@@ -52,6 +52,22 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun buildInstagramRestoredCookieStrings(rawCookieHeader: String): List<String> =
+    rawCookieHeader.split(';').map { it.trim() }.filter { it.isNotEmpty() && it.indexOf('=') > 0 }.map { pair ->
+        val httpOnly = pair.substringBefore('=').trim().lowercase(Locale.ROOT) in setOf("sessionid", "rur", "ds_user_id", "ig_did")
+        "$pair; Domain=.instagram.com; Path=/; Secure; Max-Age=31536000" + if (httpOnly) "; HttpOnly" else ""
+    }
+
+internal fun isNonInstagramWebHost(url: String): Boolean {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return false
+    if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https")) return false
+    return uri.host?.lowercase(Locale.ROOT)?.let {
+        !ProfileMediaExtractor.isAllowedInstagramAuthHost(it) &&
+            it != "cdninstagram.com" && !it.endsWith(".cdninstagram.com") &&
+            it != "fbcdn.net" && !it.endsWith(".fbcdn.net")
+    } == true
+}
+
 private object SnifferHeadProbe {
     val client = OkHttpClient.Builder()
         .connectTimeout(1500, TimeUnit.MILLISECONDS)
@@ -218,6 +234,10 @@ fun WebViewSnifferDialog(
     val context = LocalContext.current
     val probeScope = rememberCoroutineScope()
     val captured = remember(url) { AtomicBoolean(false) }
+    val visitedNonInstagramHost = remember(url) { AtomicBoolean(isNonInstagramWebHost(url)) }
+    fun recordHost(loadedUrl: String) {
+        if (isNonInstagramWebHost(loadedUrl)) visitedNonInstagramHost.set(true)
+    }
     val candidates = remember(url) { mutableListOf<SnifferCandidatePicker.MediaCandidate>() }
     val dnsCache = remember(url) { ConcurrentHashMap<String, Pair<Boolean, Long>>() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
@@ -378,6 +398,7 @@ fun WebViewSnifferDialog(
                                             true
                                         }
                                         is LinkCheckResult.Allowed -> {
+                                            recordHost(next)
                                             post { blockedError = null }
                                             false
                                         }
@@ -386,6 +407,7 @@ fun WebViewSnifferDialog(
 
                                 override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                                     val page = finishedUrl ?: url
+                                    recordHost(page)
                                     if (view != null && PlatformPolicyGuard.check(page) is LinkCheckResult.Allowed) {
                                         inspectDomForMedia(view, page)
                                         mainHandler.postDelayed({ inspectDomForMedia(view, page) }, 1_200L)
@@ -410,6 +432,7 @@ fun WebViewSnifferDialog(
                                         }
                                         return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                     }
+                                    recordHost(status.url)
                                     val host = runCatching { URI(status.url).host }.getOrNull()
                                     val nowMs = System.currentTimeMillis()
                                     val dnsAllowed = if (host == null) {
@@ -450,13 +473,15 @@ fun WebViewSnifferDialog(
                         webView.clearHistory()
                         webView.clearCache(false)
                         val manager = CookieManager.getInstance()
-                        val instagramCookies = if (ProfileMediaExtractor.hasInstagramSession()) manager.getCookie("https://www.instagram.com/") else null
-                        WebStorage.getInstance().deleteAllData()
-                        manager.removeAllCookies {
-                            instagramCookies?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }?.forEach {
-                                manager.setCookie("https://www.instagram.com/", "$it; Path=/; Secure")
+                        if (visitedNonInstagramHost.get() || !ProfileMediaExtractor.hasInstagramSession()) {
+                            val instagramCookies = if (ProfileMediaExtractor.hasInstagramSession()) manager.getCookie("https://www.instagram.com/") else null
+                            WebStorage.getInstance().deleteAllData()
+                            manager.removeAllCookies {
+                                instagramCookies?.let(::buildInstagramRestoredCookieStrings)?.forEach {
+                                    manager.setCookie("https://www.instagram.com/", it)
+                                }
+                                manager.flush()
                             }
-                            manager.flush()
                         }
                         webView.destroy()
                     },
