@@ -256,8 +256,8 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                     message = null
                                     runCatching {
                                         val selected = pack ?: repository.create(name.ifBlank { "ReelKit Stickers" }, "ReelKit").also { pack = it }
-                                        val output = File(context.cacheDir, "sticker_${System.currentTimeMillis()}.webp")
-                                        val tray = File(context.cacheDir, "tray_${System.currentTimeMillis()}.png")
+                                        val output = File(File(context.cacheDir, "stickers_tmp").apply { mkdirs() }, "sticker_${System.currentTimeMillis()}.webp")
+                                        val tray = File(File(context.cacheDir, "stickers_tmp").apply { mkdirs() }, "tray_${System.currentTimeMillis()}.png")
                                         val made = withContext(Dispatchers.IO) {
                                             if (isImageInput) AnimatedWebPEncoder.encodeImage(context, sourceVideo, output, tray, fit, caption) else {
                                                 val validation = MediaValidator.inspect(context, sourceVideo)
@@ -265,7 +265,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                                 AnimatedWebPEncoder.encode(context, sourceVideo, output, tray, startMs, endMs, fit, caption)
                                             }
                                         }
-                                        repository.add(selected.identifier, made.sticker, trayImage = made.tray)
+                                        repository.add(selected.identifier, made.sticker, trayImage = made.tray.takeIf { items.isEmpty() })
                                         tray.delete()
                                         result = made
                                     }.onFailure { message = it.message }
@@ -366,7 +366,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                                         withContext(Dispatchers.IO) {
                                                             MediaStoreSaver.save(context, made.sticker, SavedMediaKind.IMAGE, "sticker_maker", width = made.width, height = made.height)
                                                         }
-                                                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                                        AdManager.maybeShowInterstitial(context)
                                                         snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
                                                     }.onFailure { message = it.message }
                                                 }

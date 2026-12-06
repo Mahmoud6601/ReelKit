@@ -182,7 +182,7 @@ fun ReelKitApp(
                 if (list.isNotEmpty()) {
                     val staged = list.mapIndexed { idx, itemUri -> stageSharedUri(context, intent, itemUri, idx) }
                     sharedQueueIsAudio = intent.type?.startsWith("audio/") == true
-                    sharedQueueIsImage = false
+                    sharedQueueIsImage = intent.type?.startsWith("image/") == true || (!sharedQueueIsAudio && staged.all { File(Uri.parse(it).path.orEmpty()).extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif") })
                     if (sharedQueueIsAudio && staged.size >= 2) {
                         pendingMergeAudioUris = staged
                         chooserVisible = false
@@ -401,8 +401,10 @@ private suspend fun stageSharedUri(
     }
     return withContext(Dispatchers.IO) {
         runCatching {
-            val mime = context.contentResolver.getType(uri).orEmpty()
+            val mime = context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: intent.type.orEmpty()
+            val pathExt = uri.path.orEmpty().substringAfterLast('.', "").lowercase()
             val ext = when {
+                pathExt in setOf("jpg", "jpeg", "png", "webp", "gif", "mp3", "m4a", "ogg", "opus", "wav", "webm", "mov", "mp4") -> pathExt
                 mime.startsWith("audio/") -> "m4a"
                 mime.startsWith("image/") -> "jpg"
                 else -> "mp4"

@@ -1,5 +1,6 @@
 package com.reelkit.app.ui.screens
 
+import com.reelkit.app.ads.findActivity
 import android.app.Activity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.BorderStroke
@@ -471,7 +472,7 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
                         Text(stringResource(R.string.ad_privacy_subtitle), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         OutlinedButton(
                             onClick = {
-                                (context as? Activity)?.let { activity ->
+                                (context.findActivity())?.let { activity ->
                                     ConsentManager.showPrivacyOptionsForm(activity) { err ->
                                         if (err != null) scope.launch { snackbarHostState.showSnackbar(err) }
                                     }
@@ -484,6 +485,9 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
             }
             item {
                 StudioCard {
+                    TextButton(onClick = {
+                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://mahmoud6601.github.io/reelkit-privacy/"))) }
+                    }) { Text(stringResource(R.string.open_privacy_policy)) }
                     Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
                     Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { showOwnership = true }) {

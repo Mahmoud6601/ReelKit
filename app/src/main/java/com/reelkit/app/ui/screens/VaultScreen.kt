@@ -1,5 +1,8 @@
 package com.reelkit.app.ui.screens
 
+import com.reelkit.app.vault.VaultIntakeItem
+import com.reelkit.app.vault.VaultIntakeManifest
+import com.reelkit.app.vault.writeVaultIntakeManifest
 import android.app.Activity
 import android.net.Uri
 import android.os.Build
@@ -146,6 +149,13 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
     val media by container.database.mediaDao().observeVault().collectAsStateWithLifecycle(emptyList())
     var queuedImport by remember(initialUri) { mutableStateOf(initialUri) }
     var deleteOriginal by remember { mutableStateOf<Uri?>(null) }
+    var pendingOriginals by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    LaunchedEffect(deleteOriginal, pendingOriginals) {
+        if (deleteOriginal == null && pendingOriginals.isNotEmpty()) {
+            deleteOriginal = pendingOriginals.first()
+            pendingOriginals = pendingOriginals.drop(1)
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     suspend fun runWithVaultKey(block: suspend () -> Unit) {
@@ -163,7 +173,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             scope.launch {
                 runCatching {
                     runWithVaultKey { importEncrypted(context, container, picked) }
-                    (context as? Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
+                    com.reelkit.app.ads.AdManager.maybeShowInterstitial(context)
                     val deletableMediaUri = MediaStoreSaver.resolveMediaStoreDeleteUri(context, picked)
                     if (deletableMediaUri != null || picked.scheme == "file" || (DocumentsContract.isDocumentUri(context, picked) && picked.authority != "com.android.providers.media.documents")) {
                         deleteOriginal = deletableMediaUri ?: picked
@@ -211,11 +221,21 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             queuedImport = null
             runCatching {
                 val batchFile = incoming.takeIf { it.scheme == "file" && it.path?.endsWith(".rki") == true }?.path?.let(::File)
-                    ?.takeIf { it.canonicalFile.parentFile == File(context.cacheDir, "downloads").canonicalFile }
-                val imports = if (batchFile != null) withContext(Dispatchers.IO) { batchFile.readLines().filter { it.isNotBlank() }.map(Uri::parse) } else listOf(incoming)
-                imports.forEach { source -> runWithVaultKey { importEncrypted(context, container, source) } }
-                batchFile?.delete()
-                (context as? Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
+                    ?.takeIf { file -> listOf("vault_intake", "downloads").any { file.canonicalFile.parentFile == File(context.cacheDir, it).canonicalFile } }
+                try {
+                    val imports = if (batchFile != null) withContext(Dispatchers.IO) {
+                        val text = batchFile.readText()
+                        if (text.trimStart().startsWith("{")) kotlinx.serialization.json.Json.decodeFromString<VaultIntakeManifest>(text).items
+                        else text.lineSequence().filter { it.isNotBlank() }.map { VaultIntakeItem(it) }.toList()
+                    } else listOf(VaultIntakeItem(incoming.toString()))
+                    imports.forEach { entry ->
+                        runWithVaultKey { importEncrypted(context, container, Uri.parse(entry.sourceUriOrPath)) }
+                        withContext(Dispatchers.IO) { entry.deleteFilePathsAfterImport.forEach { File(it).delete() } }
+                        entry.sourceLibraryMediaId?.let { container.database.mediaDao().delete(it) }
+                        entry.mediaStoreDeleteUri?.let { pendingOriginals = pendingOriginals + Uri.parse(it) }
+                    }
+                } finally { batchFile?.delete() }
+                com.reelkit.app.ads.AdManager.maybeShowInterstitial(context)
                 snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
             }.onFailure { error = it.message }
         }
@@ -925,7 +945,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                                             temp.delete()
                                                         }
                                                     }
-                                                    (context as? Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
+                                                    com.reelkit.app.ads.AdManager.maybeShowInterstitial(context)
                                                     snackbarHostState.showSnackbar(context.getString(R.string.restored_to_gallery))
                                                 }
                                             }.onFailure { error = it.message }

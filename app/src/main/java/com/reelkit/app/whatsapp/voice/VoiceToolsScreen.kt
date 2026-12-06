@@ -1,5 +1,6 @@
 package com.reelkit.app.whatsapp.voice
 
+import com.reelkit.app.ads.findActivity
 import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -211,7 +212,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                         message = null
                                         runCatching {
                                             val ext = if (mp3) "mp3" else "m4a"
-                                            VoiceToolsEngine.convert(context, input!!, File(context.cacheDir, "voice_${System.currentTimeMillis()}.$ext"), mp3)
+                                            VoiceToolsEngine.convert(context, input!!, File(File(context.cacheDir, "voice_tmp").apply { mkdirs() }, "voice_${System.currentTimeMillis()}.$ext"), mp3)
                                         }.onSuccess { result = it; isVideo = false }
                                             .onFailure { message = it.message }
                                         busy = false
@@ -278,7 +279,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                         busy = true
                                         message = null
                                         runCatching {
-                                            VoiceToolsEngine.merge(context, selectedAudio, File(context.cacheDir, "merged_${System.currentTimeMillis()}.m4a"))
+                                            VoiceToolsEngine.merge(context, selectedAudio, File(File(context.cacheDir, "voice_tmp").apply { mkdirs() }, "merged_${System.currentTimeMillis()}.m4a"))
                                         }.onSuccess { result = it; isVideo = false }
                                             .onFailure { message = it.message }
                                         busy = false
@@ -329,7 +330,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                             if (isUnlocked) {
                                                 theme = index
                                             } else {
-                                                val activity = context as? Activity
+                                                val activity = context.findActivity()
                                                 if (activity != null) {
                                                     AdManager.showRewardedAd(
                                                         activity = activity,
@@ -388,7 +389,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                             AudiogramRenderer.render(
                                                 context,
                                                 input!!,
-                                                File(context.cacheDir, "audiogram_${System.currentTimeMillis()}.mp4"),
+                                                File(File(context.cacheDir, "voice_tmp").apply { mkdirs() }, "audiogram_${System.currentTimeMillis()}.mp4"),
                                                 square = square,
                                                 theme = theme,
                                                 title = audiogramTitle.ifBlank { "ReelKit" },
@@ -425,7 +426,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                                     height = meta?.info?.height,
                                                 )
                                             }
-                                            (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                            AdManager.maybeShowInterstitial(context)
                                             snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
                                         }.onFailure { message = it.message }
                                     }

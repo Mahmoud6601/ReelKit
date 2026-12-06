@@ -776,7 +776,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                     scope.launch {
                                         ringtoneMessage = context.getString(
                                             when (RingtoneHelper.saveAndSet(context, completedOutput)) {
-                                                RingtoneResult.SET -> { (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }; R.string.ringtone_set }
+                                                RingtoneResult.SET -> { AdManager.maybeShowInterstitial(context); R.string.ringtone_set }
                                                 RingtoneResult.PERMISSION_REQUIRED -> R.string.ringtone_permission
                                                 RingtoneResult.OEM_REJECTED -> R.string.ringtone_oem_rejected
                                             },
@@ -841,7 +841,7 @@ private suspend fun saveAndConfirm(
                 savedCount++
             }
         }
-        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+        AdManager.maybeShowInterstitial(context)
         snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
     } catch (cancelled: CancellationException) {
         throw cancelled

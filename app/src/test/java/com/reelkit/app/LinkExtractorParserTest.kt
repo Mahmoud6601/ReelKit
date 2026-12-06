@@ -301,4 +301,76 @@ class LinkExtractorParserTest {
         assertEquals(high.url, picker.pickBest(listOf(high, low)))
         assertEquals(low.url, picker.pickBest(listOf(high, low.copy(contentLength = 2000))))
     }
+
+    private fun dashPost(id: String, prefix: String, bandwidth: Int = 96000): String = """{"id":"$id","representations":[{"mime_type":"video/mp4","codecs":"avc1","width":1080,"height":1920,"bandwidth":$bandwidth,"base_url":"https://cdn.test/${prefix}_video.mp4"},{"mime_type":"audio/mp4","codecs":"mp4a.40.2","bandwidth":$bandwidth,"base_url":"https://cdn.test/${prefix}_audio_${bandwidth / 1000}k.mp4"}]}"""
+
+    @Test fun targetReelNeverBorrowsSuggestedAudio() {
+        val target = dashPost("111222333", "target")
+        val suggested = dashPost("999888777", "suggested", 192000)
+        listOf("[$target,$suggested]", "[$suggested,$target]").forEach { body ->
+            val result = Parser.parseFacebookBestDash(body, targetId = "111222333")!!
+            assertEquals("https://cdn.test/target_video.mp4", result.first)
+            assertEquals("https://cdn.test/target_audio_96k.mp4", result.second)
+        }
+        assertEquals("https://cdn.test/target_video.mp4", Parser.parseFacebookBestDash("[$target,$suggested]")?.first)
+    }
+
+    private fun mpd(prefix: String, bandwidth: Int, id: String = ""): String = """<MPD FBManifestIdentifier="$id"><Period><AdaptationSet mimeType="video/mp4"><Representation codecs="avc1" width="1080" height="1920" bandwidth="$bandwidth"><BaseURL>https://cdn.test/${prefix}_video.mp4</BaseURL></Representation></AdaptationSet><AdaptationSet mimeType="audio/mp4"><Representation codecs="mp4a.40.2" bandwidth="$bandwidth"><BaseURL>https://cdn.test/${prefix}_audio.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>"""
+
+    @Test fun anonymousManifestsKeepFirstPostAndItsOwnAudio() {
+        val body = mpd("first", 96000) + mpd("second", 192000)
+        val result = Parser.parseFacebookBestDash(body, targetId = "unknown")!!
+        assertEquals("https://cdn.test/first_video.mp4", result.first)
+        assertEquals("https://cdn.test/first_audio.mp4", result.second)
+        assertEquals("https://cdn.test/second_video.mp4", Parser.parseFacebookBestDash(mpd("first", 96000) + mpd("second", 192000, "wanted"), targetId = "wanted")?.first)
+    }
+
+    @Test fun looseAdaptationSetsCannotContributeAudio() {
+        val body = mpd("first", 96000) + """<AdaptationSet mimeType="audio/mp4"><Representation codecs="mp4a.40.2" bandwidth="999999"><BaseURL>https://cdn.test/unrelated.mp4</BaseURL></Representation></AdaptationSet>"""
+        assertEquals("https://cdn.test/first_audio.mp4", Parser.parseFacebookBestDash(body)?.second)
+    }
+
+    @Test fun instagramShortcodeScopesProgressiveAndDash() {
+        val target = """{"shortcode":"ABC_xyz","video_versions":[{"width":720,"height":1280,"url":"https://cdn.test/target.mp4"}],"video_url":"https://cdn.test/target.mp4","dash":${dashPost("12", "target")}}"""
+        val other = """{"shortcode":"OTHER","video_versions":[{"width":2160,"height":3840,"url":"https://cdn.test/other.mp4"}],"video_url":"https://cdn.test/other.mp4","dash":${dashPost("99", "other", 192000)}}"""
+        val body = "[$other,$target]"
+        assertEquals("https://cdn.test/target.mp4", Parser.parseInstagramBestVideo(body, "ABC_xyz")?.first)
+        assertEquals("https://cdn.test/target.mp4", Parser.progressiveFallback(body, LinkPlatform.INSTAGRAM, "ABC_xyz"))
+        assertEquals("https://cdn.test/target_video.mp4", Parser.parseFacebookBestDash(body, targetId = "ABC_xyz")?.first)
+        assertEquals("https://cdn.test/target.mp4", Parser.parseInstagramBestVideo("[$target,$other]", "missing")?.first)
+    }
+
+    @Test fun postIdsComeFromUrlOrCanonicalMetadata() {
+        listOf("reel/111222333", "reels/111222333", "videos/111222333", "watch?v=111222333", "story.php?story_fbid=111222333", "photo?fbid=111222333").forEach {
+            assertEquals("111222333", Parser.extractTargetPostId("https://facebook.com/$it", platform = LinkPlatform.FACEBOOK))
+        }
+        assertEquals("ABC_xyz", Parser.extractTargetPostId("https://instagram.com/reel/ABC_xyz/embed", platform = LinkPlatform.INSTAGRAM))
+        assertEquals("ABC_xyz", Parser.extractTargetPostId("https://instagram.com/reel/embed", """<meta property="og:url" content="https://instagram.com/p/ABC_xyz/">""", LinkPlatform.INSTAGRAM))
+        assertNull(Parser.extractTargetPostId("https://instagram.com/alice", platform = LinkPlatform.INSTAGRAM))
+    }
+
+    @Test fun jsonOwnerPairsSiblingAudioAndSkipsIncompatibleGroups() {
+        val first = dashPost("first", "first").replace("avc1", "vp09")
+        val target = """{"code":"target","container":{"representations":[{"mime_type":"video/mp4","codecs":"avc1","width":720,"height":1280,"base_url":"https://cdn.test/video.mp4"}],"audio_representations":[{"mime_type":"audio/mp4","codecs":"mp4a.40.2","base_url":"https://cdn.test/audio.mp4"}]}}"""
+        val result = Parser.parseFacebookBestDash("[$first,$target]", targetId = "target")!!
+        assertEquals("https://cdn.test/video.mp4", result.first)
+        assertEquals("https://cdn.test/audio.mp4", result.second)
+    }
+
+    @Test fun videoOnlyPrimaryDoesNotBorrowSuggestedAudio() {
+        val primary = """{"representations":[{"mime_type":"video/mp4","codecs":"avc1","width":720,"height":1280,"base_url":"https://cdn.test/primary.mp4"}]}"""
+        val result = Parser.parseFacebookBestDash("[$primary,${dashPost("suggested", "suggested")}]", targetId = "unknown")!!
+        assertEquals("https://cdn.test/primary.mp4", result.first)
+        assertNull(result.second)
+    }
+
+    @Test fun jsonManifestUsesAncestorShortcodeAndDeduplicatesInlineMpd() {
+        val manifest = mpd("target", 96000)
+        val json = kotlinx.serialization.json.buildJsonObject {
+            put("shortcode", kotlinx.serialization.json.JsonPrimitive("target"))
+            put("video", kotlinx.serialization.json.buildJsonObject { put("video_dash_manifest", kotlinx.serialization.json.JsonPrimitive(manifest)) })
+        }
+        val body = mpd("suggested", 192000) + "<script>$json</script>" + manifest
+        assertEquals("https://cdn.test/target_audio.mp4", Parser.parseFacebookBestDash(body, targetId = "target")?.second)
+    }
 }

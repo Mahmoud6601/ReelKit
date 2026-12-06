@@ -2,7 +2,11 @@ $ErrorActionPreference = 'Stop'
 
 $expectedJavaHome = 'D:\Android\jdk-21'
 $expectedSdk = 'D:\Android\Sdk'
-$androidCli = 'C:\Users\mahmoud.saleh\AppData\AndroidCLI\android.exe'
+$androidCli = Join-Path $env:USERPROFILE 'AppData\AndroidCLI\android.exe'
+if (-not (Test-Path -LiteralPath $androidCli)) {
+    $androidCommand = Get-Command 'android' -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($androidCommand) { $androidCli = $androidCommand.Source }
+}
 $adbExe = 'D:\Android\Sdk\platform-tools\adb.exe'
 $minimumJavaMajor = 17
 $checks = New-Object 'System.Collections.Generic.List[object]'
@@ -196,6 +200,16 @@ if ($adbResult.ExitCode -eq 0) {
 
 foreach ($toolName in @('git', 'codex')) {
     $tool = Get-Command $toolName -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $tool -and $toolName -eq 'codex') {
+        $codexCandidate = Join-Path $env:LOCALAPPDATA 'Programs\OpenAI\Codex\bin\codex.exe'
+        if (-not (Test-Path -LiteralPath $codexCandidate)) {
+            $codexPackage = Get-AppxPackage -Name 'OpenAI.Codex' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($codexPackage) {
+                $codexCandidate = Join-Path $codexPackage.InstallLocation 'app\bin\codex.exe'
+            }
+        }
+        if (Test-Path -LiteralPath $codexCandidate) { $tool = [pscustomobject]@{ Source = $codexCandidate } }
+    }
     if (-not $tool) {
         Add-Check FAIL "$toolName was not found on Path."
         continue

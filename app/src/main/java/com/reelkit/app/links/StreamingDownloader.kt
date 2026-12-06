@@ -225,6 +225,15 @@ class StreamingDownloader {
 }
 
 object FastMp4Muxer {
+    fun hasAudioTrack(file: File): Boolean {
+        var extractor: MediaExtractor? = null
+        return try {
+            val tracks = MediaExtractor().also { extractor = it }
+            tracks.setDataSource(file.absolutePath)
+            (0 until tracks.trackCount).any { tracks.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+        } catch (_: Exception) { false } finally { runCatching { extractor?.release() } }
+    }
+
     fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File): File {
         outputFile.parentFile?.mkdirs()
         outputFile.delete()

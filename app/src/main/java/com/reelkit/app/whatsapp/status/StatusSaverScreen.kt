@@ -305,7 +305,7 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                                             }
                                         }
                                         selected = null
-                                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                        AdManager.maybeShowInterstitial(context)
                                         snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
                                     }.onFailure { error = it.message }
                                 }

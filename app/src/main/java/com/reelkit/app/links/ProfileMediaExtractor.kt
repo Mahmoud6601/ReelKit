@@ -616,56 +616,55 @@ object ProfileMediaExtractor {
                             sessionCookies = sessionCookies,
                         )
                     }
-                    if (target.directHighlightId == null) {
-                        val cookies = sessionCookies.orEmpty()
-                        val infoReq = igApiRequest(
-                            "https://www.instagram.com/api/v1/users/web_profile_info/?username=${Uri.encode(target.username)}",
-                            cookies,
-                            target.canonicalUrl,
-                        )
-                        val infoPair = runCatching {
-                            client.newCall(infoReq).execute().use { resp ->
-                                if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                                parseInstagramAuthProfileJson(resp.body?.string().orEmpty(), target.username, sessionCookies)
-                            }
-                        }.getOrNull()
 
-                        val userId = infoPair?.first
-                        val baseBundle = infoPair?.second
-                        if (baseBundle != null && userId != null) {
-                            val stories = if (!hasSession) emptyList() else runCatching {
-                                val stReq = igApiRequest(
-                                    "https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$userId",
-                                    cookies,
-                                    target.canonicalUrl,
-                                )
-                                client.newCall(stReq).execute().use { r ->
-                                    if (!r.isSuccessful) emptyList()
-                                    else parseInstagramReelItems(json.parseToJsonElement(r.body?.string().orEmpty()), sessionCookies)
-                                }
-                            }.getOrDefault(emptyList())
-
-                            val highlights = if (!hasSession) emptyList() else runCatching {
-                                val hlReq = igApiRequest(
-                                    "https://www.instagram.com/api/v1/highlights/$userId/highlights_tray/",
-                                    cookies,
-                                    target.canonicalUrl,
-                                )
-                                client.newCall(hlReq).execute().use { r ->
-                                    if (!r.isSuccessful) emptyList()
-                                    else parseInstagramHighlightsTray(json.parseToJsonElement(r.body?.string().orEmpty()))
-                                }
-                            }.getOrDefault(emptyList())
-
-                            return@runCatching baseBundle.copy(
-                                stories = stories,
-                                highlights = highlights,
-                                storiesRequireLogin = !hasSession,
-                                highlightsRequireLogin = !hasSession,
-                                initialSection = target.initialSection,
-                                sessionCookies = sessionCookies,
-                            )
+                    val cookies = sessionCookies.orEmpty()
+                    val infoReq = igApiRequest(
+                        "https://www.instagram.com/api/v1/users/web_profile_info/?username=${Uri.encode(target.username)}",
+                        cookies,
+                        target.canonicalUrl,
+                    )
+                    val infoPair = runCatching {
+                        client.newCall(infoReq).execute().use { resp ->
+                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                            parseInstagramAuthProfileJson(resp.body?.string().orEmpty(), target.username, sessionCookies)
                         }
+                    }.getOrNull()
+
+                    val userId = infoPair?.first
+                    val baseBundle = infoPair?.second
+                    if (baseBundle != null && userId != null) {
+                        val stories = if (!hasSession) emptyList() else runCatching {
+                            val stReq = igApiRequest(
+                                "https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$userId",
+                                cookies,
+                                target.canonicalUrl,
+                            )
+                            client.newCall(stReq).execute().use { r ->
+                                if (!r.isSuccessful) emptyList()
+                                else parseInstagramReelItems(json.parseToJsonElement(r.body?.string().orEmpty()), sessionCookies)
+                            }
+                        }.getOrDefault(emptyList())
+
+                        val highlights = if (!hasSession) emptyList() else runCatching {
+                            val hlReq = igApiRequest(
+                                "https://www.instagram.com/api/v1/highlights/$userId/highlights_tray/",
+                                cookies,
+                                target.canonicalUrl,
+                            )
+                            client.newCall(hlReq).execute().use { r ->
+                                if (!r.isSuccessful) emptyList()
+                                else parseInstagramHighlightsTray(json.parseToJsonElement(r.body?.string().orEmpty()))
+                            }
+                        }.getOrDefault(emptyList())
+
+                        return@runCatching baseBundle.copy(
+                            stories = stories,
+                            highlights = highlights,
+                            storiesRequireLogin = !hasSession,
+                            highlightsRequireLogin = !hasSession,
+                            initialSection = target.initialSection,
+                            sessionCookies = sessionCookies,
+                        )
                     }
 
                     val main = runCatching {

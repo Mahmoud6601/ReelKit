@@ -19,7 +19,7 @@
   - **Link Saver:** Check and download supported direct or public social media videos (YouTube domains strictly blocked).
 - **Library & Private Vault**
   - Searchable Room library with collections and case-insensitive deduplicated tags.
-  - Streaming **AES-256-GCM** Private Vault backed by Android Keystore: uses a device-authentication-bound master key (`30s` validity window via BiometricPrompt / device credential on secured devices, with legacy key fallback when no device lock screen is configured), Keystore-encrypted PIN & recovery hashes stored in DataStore, a 6-digit **600,000-iteration PBKDF2** PIN with escalating lockout (`30s → 60s → 300s → 900s`), automatic in-place V1 → V2 upgrade on decrypt, and `FLAG_SECURE` screen protection.
+  - Streaming **AES-256-GCM** Private Vault backed by Android Keystore: uses a device-authentication-bound master key (`900s` (15-minute) validity window via BiometricPrompt / device credential on secured devices, with legacy key fallback when no device lock screen is configured), Keystore-encrypted PIN & recovery hashes stored in DataStore, a 6-digit **600,000-iteration PBKDF2** PIN with escalating lockout (`30s → 60s → 300s → 900s`), automatic in-place V1 → V2 upgrade on decrypt, and `FLAG_SECURE` screen protection.
 
 ## Requirements
 

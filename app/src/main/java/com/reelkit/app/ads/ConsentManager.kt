@@ -1,5 +1,6 @@
 package com.reelkit.app.ads
 
+import com.reelkit.app.BuildConfig
 import android.app.Activity
 import android.content.Context
 import android.util.Log
@@ -44,6 +45,10 @@ object ConsentManager {
             { requestError ->
                 Log.w(TAG, "UMP consent info update failed: ${requestError.message}")
                 refreshAndInit(activity, consentInfo)
+                if (BuildConfig.DEBUG || AdConfig.INTERSTITIAL.startsWith("ca-app-pub-3940256099942544/") || consentInfo.consentStatus == ConsentInformation.ConsentStatus.NOT_REQUIRED) {
+                    _canRequestAds.value = true
+                    initializeMobileAdsIfAllowed(activity.applicationContext)
+                }
             },
         )
     }

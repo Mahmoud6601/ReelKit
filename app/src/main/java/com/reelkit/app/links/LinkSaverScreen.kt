@@ -1,5 +1,8 @@
 package com.reelkit.app.links
 
+import com.reelkit.app.vault.VaultIntakeItem
+import com.reelkit.app.vault.VaultIntakeManifest
+import com.reelkit.app.vault.writeVaultIntakeManifest
 import android.app.Activity
 import android.content.ClipboardManager
 import android.net.Uri
@@ -119,6 +122,7 @@ fun LinkSaverScreen(
     var progress by remember { mutableStateOf<DownloadProgress?>(null) }
     var batchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var batchOutputs by remember { mutableStateOf<List<File>>(emptyList()) }
+    var batchSavedToLibrary by remember(batchOutputs) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var blocked by remember { mutableStateOf(false) }
     var fallbackUrl by remember { mutableStateOf<String?>(null) }
@@ -162,46 +166,54 @@ fun LinkSaverScreen(
             .let { if (it in allowedExts) it else defaultExt }
         val downloadDir = File(context.cacheDir, "downloads").apply { mkdirs() }
         val rawFile = File(downloadDir, "reelkit_${System.currentTimeMillis()}_${mediaUrl.hashCode().toUInt()}.$ext")
-        val downloader = StreamingDownloader()
-        downloader.download(mediaUrl, rawFile, referer = referer, cookies = cookies, userAgent = userAgent)
-            .collect { progress = it }
+        var stagedFile = rawFile
+        try {
+            val downloader = StreamingDownloader()
+            downloader.download(mediaUrl, rawFile, referer = referer, cookies = cookies, userAgent = userAgent)
+                .collect { progress = it }
 
-        val detectedExt = withContext(Dispatchers.IO) { MediaMagicValidator.detectExtension(rawFile, ext) }
-        val normalizedFile = if (detectedExt != ext && detectedExt in allowedExts) {
-            File(downloadDir, "${rawFile.nameWithoutExtension}.$detectedExt").let { target ->
-                if (rawFile.renameTo(target)) target else rawFile
-            }
-        } else {
-            rawFile
-        }
-
-        if (audioUrl != null && mediaKind == ExtractedMediaKind.VIDEO) {
-            val tempAudio = File(downloadDir, "reelkit_audio_${System.currentTimeMillis()}.mp4")
-            val muxed = File(downloadDir, "reelkit_muxed_${System.currentTimeMillis()}.mp4")
-            return try {
-                downloader.download(audioUrl, tempAudio, referer = referer, cookies = cookies, userAgent = userAgent).collect { }
-                runCatching {
-                    withContext(Dispatchers.IO) { FastMp4Muxer.muxVideoAndAudio(normalizedFile, tempAudio, muxed) }
-                }.recoverCatching {
-                    val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(normalizedFile)) }
-                    val durMs = (validation as? MediaValidationResult.Valid)?.info?.durationMs ?: 60_000L
-                    Media3Export.replaceAudio(context, Uri.fromFile(normalizedFile), Uri.fromFile(tempAudio), durMs, muxed)
-                    muxed
-                }.getOrThrow().also {
-                    normalizedFile.delete()
+            val detectedExt = withContext(Dispatchers.IO) { MediaMagicValidator.detectExtension(rawFile, ext) }
+            val normalizedFile = if (detectedExt != ext && detectedExt in allowedExts) {
+                File(downloadDir, "${rawFile.nameWithoutExtension}.$detectedExt").let { target ->
+                    if (rawFile.renameTo(target)) target else rawFile
                 }
-            } catch (t: Throwable) {
-                muxed.delete()
-                normalizedFile.delete()
-                if (t is CancellationException) throw t
-                if (!progressiveFallbackUrl.isNullOrBlank()) {
-                    downloadSingleToFile(progressiveFallbackUrl, null, referer, cookies, userAgent, mediaKind)
-                } else throw IllegalStateException(context.getString(R.string.download_failed), t)
-            } finally {
-                tempAudio.delete()
+            } else {
+                rawFile
             }
+
+            stagedFile = normalizedFile
+            if (audioUrl != null && mediaKind == ExtractedMediaKind.VIDEO && !FastMp4Muxer.hasAudioTrack(normalizedFile)) {
+                val tempAudio = File(downloadDir, "reelkit_audio_${System.currentTimeMillis()}.mp4")
+                val muxed = File(downloadDir, "reelkit_muxed_${System.currentTimeMillis()}.mp4")
+                return try {
+                    downloader.download(audioUrl, tempAudio, referer = referer, cookies = cookies, userAgent = userAgent).collect { }
+                    runCatching {
+                        withContext(Dispatchers.IO) { FastMp4Muxer.muxVideoAndAudio(normalizedFile, tempAudio, muxed) }
+                    }.recoverCatching {
+                        val validation = withContext(Dispatchers.IO) { MediaValidator.inspect(context, Uri.fromFile(normalizedFile)) }
+                        val durMs = (validation as? MediaValidationResult.Valid)?.info?.durationMs ?: 60_000L
+                        Media3Export.replaceAudio(context, Uri.fromFile(normalizedFile), Uri.fromFile(tempAudio), durMs, muxed)
+                        muxed
+                    }.getOrThrow().also {
+                        normalizedFile.delete()
+                    }
+                } catch (t: Throwable) {
+                    muxed.delete()
+                    normalizedFile.delete()
+                    if (t is CancellationException) throw t
+                    if (!progressiveFallbackUrl.isNullOrBlank()) {
+                        downloadSingleToFile(progressiveFallbackUrl, null, referer, cookies, userAgent, mediaKind)
+                    } else throw IllegalStateException(context.getString(R.string.download_failed), t)
+                } finally {
+                    tempAudio.delete()
+                }
+            }
+            return normalizedFile
+        } catch (failure: Throwable) {
+            rawFile.delete()
+            stagedFile.delete()
+            throw failure
         }
-        return normalizedFile
     }
 
     fun launchWithDownloadErrorHandling(clearPicker: Boolean = false, block: suspend () -> Unit) {
@@ -280,45 +292,58 @@ fun LinkSaverScreen(
         launchWithDownloadErrorHandling(clearPicker = false) {
             val downloaded = mutableListOf<File>()
             var lastQuality: String? = null
-            itemsToFetch.forEachIndexed { idx, item ->
-                batchProgress = (idx + 1) to itemsToFetch.size
-                var mUrl = item.mediaUrl
-                var aUrl: String? = null
-                var progressive: String? = null
-                var ref = item.referer
-                var ck = item.cookies
-                var ua = item.userAgent
-                var kind = item.mediaKind
-                var qLabel = item.qualityLabel
+            var failedCount = 0
+            try {
+                itemsToFetch.forEachIndexed { idx, item ->
+                    batchProgress = (idx + 1) to itemsToFetch.size
+                    runCatching {
+                        var mUrl = item.mediaUrl
+                        var aUrl: String? = null
+                        var progressive: String? = null
+                        var ref = item.referer
+                        var ck = item.cookies
+                        var ua = item.userAgent
+                        var kind = item.mediaKind
+                        var qLabel = item.qualityLabel
 
-                if (item.needsPostExtraction && !item.postUrl.isNullOrBlank()) {
-                    val check = PlatformPolicyGuard.check(item.postUrl)
-                    if (check is LinkCheckResult.Allowed) {
-                        val ext = PublicLinkExtractor.extract(check.url, check.platform).getOrNull()
-                        if (ext == null || ext.fallbackRequired || ext.mediaUrl.isBlank() || (item.mediaKind == ExtractedMediaKind.VIDEO && ext.mediaKind != ExtractedMediaKind.VIDEO)) {
-                            if (itemsToFetch.size == 1) { fallbackUrl = item.postUrl; return@launchWithDownloadErrorHandling }
-                            error(context.getString(R.string.download_failed))
+                        if (item.needsPostExtraction && !item.postUrl.isNullOrBlank()) {
+                            val check = PlatformPolicyGuard.check(item.postUrl)
+                            if (check is LinkCheckResult.Allowed) {
+                                val ext = PublicLinkExtractor.extract(check.url, check.platform).getOrNull()
+                                if (ext == null || ext.fallbackRequired || ext.mediaUrl.isBlank() || (item.mediaKind == ExtractedMediaKind.VIDEO && ext.mediaKind != ExtractedMediaKind.VIDEO)) {
+                                    if (itemsToFetch.size == 1) { fallbackUrl = item.postUrl; return@launchWithDownloadErrorHandling }
+                                    error(context.getString(R.string.download_failed))
+                                }
+                                if (ext.items.size > 1) {
+                                    ext.items.forEach { slide -> downloaded.add(downloadSingleToFile(slide.mediaUrl, null, slide.referer, slide.cookies, slide.userAgent, slide.mediaKind)) }
+                                    return@forEachIndexed
+                                }
+                                if (!ext.fallbackRequired && ext.mediaUrl.isNotBlank()) {
+                                    mUrl = ext.mediaUrl
+                                    aUrl = ext.audioUrl
+                                    progressive = ext.progressiveFallbackUrl
+                                    ref = ext.referer ?: ref
+                                    ck = ext.cookies ?: ck
+                                    ua = ext.userAgent ?: ua
+                                    kind = ext.mediaKind
+                                    qLabel = ext.qualityLabel ?: qLabel
+                                }
+                            }
                         }
-                        if (ext.items.size > 1) {
-                            ext.items.forEach { slide -> downloaded.add(downloadSingleToFile(slide.mediaUrl, null, slide.referer, slide.cookies, slide.userAgent, slide.mediaKind)) }
-                            return@forEachIndexed
-                        }
-                        if (!ext.fallbackRequired && ext.mediaUrl.isNotBlank()) {
-                            mUrl = ext.mediaUrl
-                            aUrl = ext.audioUrl
-                            progressive = ext.progressiveFallbackUrl
-                            ref = ext.referer ?: ref
-                            ck = ext.cookies ?: ck
-                            ua = ext.userAgent ?: ua
-                            kind = ext.mediaKind
-                            qLabel = ext.qualityLabel ?: qLabel
-                        }
+                        val savedFile = downloadSingleToFile(mUrl, aUrl, ref, ck, ua, kind, progressive)
+                        downloaded.add(savedFile)
+                        lastQuality = qLabel
+                    }.onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
+                        if (itemsToFetch.size == 1) throw it
+                        failedCount++
                     }
                 }
-                val savedFile = downloadSingleToFile(mUrl, aUrl, ref, ck, ua, kind, progressive)
-                downloaded.add(savedFile)
-                lastQuality = qLabel
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                downloaded.forEach { it.delete() }
+                throw cancelled
             }
+            if (failedCount > 0) error = context.getString(R.string.saved_partial_error, downloaded.size, itemsToFetch.size)
             if (downloaded.size == 1) {
                 output = downloaded.first()
                 outputQualityLabel = lastQuality
@@ -335,8 +360,9 @@ fun LinkSaverScreen(
         scope.launch {
             runCatching {
                 if (inVault && container.preferences.preferences.first().vaultPinHash == null) {
-                    val manifest = File(context.cacheDir, "downloads/vault_batch_${System.currentTimeMillis()}.rki")
-                    withContext(Dispatchers.IO) { manifest.writeText(batchOutputs.joinToString("\n") { Uri.fromFile(it).toString() }) }
+                    val manifest = withContext(Dispatchers.IO) { writeVaultIntakeManifest(context, batchOutputs.map { VaultIntakeItem(Uri.fromFile(it).toString(), listOf(it.absolutePath)) }) }
+                    batchOutputs = emptyList()
+                    output = null
                     onOpenTool("vault", Uri.fromFile(manifest))
                     return@launch
                 }
@@ -359,12 +385,13 @@ fun LinkSaverScreen(
                         container.database.mediaDao().upsert(MediaItemEntity(title = file.nameWithoutExtension, uriString = Uri.fromFile(target).toString(), filePath = target.absolutePath, mediaType = type, sourceTool = "public_link", sizeBytes = file.length(), isInVault = inVault))
                     } catch (t: Throwable) { target.delete(); throw t }
                 }
+                if (!inVault) batchSavedToLibrary = true
                 if (inVault) {
                     batchOutputs.forEach { it.delete() }
                     batchOutputs = emptyList()
                     output = null
                 }
-                (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                AdManager.maybeShowInterstitial(context)
                 snackbarHostState.showSnackbar(context.getString(if (inVault) R.string.saved_to_vault else R.string.saved_to_collection))
             }.onFailure { error = it.message }
         }
@@ -385,16 +412,22 @@ fun LinkSaverScreen(
             is LinkCheckResult.Allowed -> {
                 profileTarget = null
                 launchWithDownloadErrorHandling(clearPicker = true) {
-                    val resolved = if (Regex("""(vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com/t/|pin\.it/|redd\.it/|/share/)""").containsMatchIn(check.url)) PublicLinkExtractor.resolveRedirectUrl(check.url) else check.url
-                    val profTarget = ProfileMediaExtractor.detectProfileTarget(resolved, check.platform)
+                    val resolved = if (Regex("""(vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com/t/|pin\.it/|redd\.it/|t\.co/|bit\.ly/|tinyurl\.com/|fb\.watch/|l\.facebook\.com/|/share/|/s/)""", RegexOption.IGNORE_CASE).containsMatchIn(check.url)) PublicLinkExtractor.resolveRedirectUrl(check.url) else check.url
+                    val finalCheck = PlatformPolicyGuard.check(resolved)
+                    when (finalCheck) {
+                        LinkCheckResult.BlockedYouTube -> { blocked = true; error = context.getString(R.string.youtube_policy_message); return@launchWithDownloadErrorHandling }
+                        LinkCheckResult.Invalid -> { error = context.getString(R.string.invalid_link); return@launchWithDownloadErrorHandling }
+                        is LinkCheckResult.Allowed -> Unit
+                    }
+                    val profTarget = ProfileMediaExtractor.detectProfileTarget(finalCheck.url, finalCheck.platform)
                     if (profTarget != null) {
                         profileTarget = profTarget
-                        profileBundle = ProfileMediaExtractor.extractProfile(profTarget, if (check.platform == LinkPlatform.INSTAGRAM) ProfileMediaExtractor.readLocalInstagramCookies() else null).getOrThrow()
+                        profileBundle = ProfileMediaExtractor.extractProfile(profTarget, if (finalCheck.platform == LinkPlatform.INSTAGRAM) ProfileMediaExtractor.readLocalInstagramCookies() else null).getOrThrow()
                         selectedSection = profileBundle!!.initialSection
                         if (profileBundle!!.directHighlightId != null && profileBundle!!.highlights.isNotEmpty()) { selectedHighlight = profileBundle!!.highlights.first(); activeHighlightItems = profileBundle!!.stories }
                         return@launchWithDownloadErrorHandling
                     }
-                    val extracted = PublicLinkExtractor.extract(resolved, check.platform).getOrThrow()
+                    val extracted = PublicLinkExtractor.extract(finalCheck.url, finalCheck.platform).getOrThrow()
                     if (extracted.fallbackRequired) {
                         error = context.getString(R.string.webview_fallback_message)
                         fallbackUrl = resolved
@@ -803,7 +836,7 @@ fun LinkSaverScreen(
 
                 // Batch outputs card when more than 1 file was downloaded
                 if (batchOutputs.size > 1) {
-                    OutlinedButton(onClick = { persistBatch(false) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.save_all_to_library)) }
+                    OutlinedButton(onClick = { persistBatch(false) }, enabled = !busy && !batchSavedToLibrary, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.save_all_to_library)) }
                     OutlinedButton(onClick = { persistBatch(true) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.lock_all_in_vault)) }
                     StudioCard {
                         Text(
@@ -837,7 +870,7 @@ fun LinkSaverScreen(
                                                     )
                                                 }
                                             }
-                                            (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                            AdManager.maybeShowInterstitial(context)
                                             snackbarHostState.showSnackbar(context.getString(R.string.saved_all_to_gallery, batchOutputs.size))
                                         }.onFailure { error = it.message }
                                     }
@@ -913,7 +946,7 @@ fun LinkSaverScreen(
                                                 height = meta?.info?.height,
                                             )
                                         }
-                                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                        AdManager.maybeShowInterstitial(context)
                                         snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
                                     }.onFailure { error = it.message }
                                 }
@@ -944,7 +977,9 @@ fun LinkSaverScreen(
                             scope.launch {
                                 runCatching {
                                     if (container.preferences.preferences.first().vaultPinHash == null) {
-                                        onOpenTool("vault", MediaStoreSaver.prepareShareUri(context, file))
+                                        val manifest = withContext(Dispatchers.IO) { writeVaultIntakeManifest(context, listOf(VaultIntakeItem(Uri.fromFile(file).toString(), listOf(file.absolutePath)))) }
+                                        output = null
+                                        onOpenTool("vault", Uri.fromFile(manifest))
                                         return@launch
                                     }
                                     val ext = file.extension.ifBlank { if (isImage) "jpg" else "mp4" }
@@ -979,7 +1014,7 @@ fun LinkSaverScreen(
                                     }
                                     withContext(Dispatchers.IO) { file.delete() }
                                     output = null
-                                    AdManager.maybeShowInterstitial(context as? Activity ?: return@launch)
+                                    AdManager.maybeShowInterstitial(context)
                                     snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
                                 }.onFailure { error = it.message }
                             }
@@ -1036,7 +1071,7 @@ fun LinkSaverScreen(
             onDismissRequest = { collectionDialog = false },
             title = { Text(stringResource(R.string.save_to_collection)) },
             text = {
-                Column {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
 
                 TextButton(onClick = {
                     scope.launch {
@@ -1059,7 +1094,7 @@ fun LinkSaverScreen(
                             ),
                         )
                         collectionDialog = false
-                        (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                        AdManager.maybeShowInterstitial(context)
                         snackbarHostState.showSnackbar(context.getString(R.string.saved_to_collection))
                     }
                 }) { Text(stringResource(R.string.save_to_library_no_collection)) }
@@ -1087,7 +1122,7 @@ fun LinkSaverScreen(
                                     ),
                                 )
                                 collectionDialog = false
-                                (context as? Activity)?.let { AdManager.maybeShowInterstitial(it) }
+                                AdManager.maybeShowInterstitial(context)
                                 snackbarHostState.showSnackbar(context.getString(R.string.saved_to_collection))
                             }
                         }) { Text(localizedCollectionName(collection)) }

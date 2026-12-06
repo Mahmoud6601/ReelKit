@@ -123,6 +123,7 @@ dependencies {
     implementation(libs.user.messaging.platform)
     implementation(libs.jump3r)
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)

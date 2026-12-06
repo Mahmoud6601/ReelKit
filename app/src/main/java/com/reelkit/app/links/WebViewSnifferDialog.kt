@@ -34,7 +34,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.reelkit.app.R
-import kotlinx.coroutines.CoroutineScope
+import androidx.compose.runtime.rememberCoroutineScope
+import android.webkit.WebStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -215,6 +216,7 @@ fun WebViewSnifferDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val probeScope = rememberCoroutineScope()
     val captured = remember(url) { AtomicBoolean(false) }
     val candidates = remember(url) { mutableListOf<SnifferCandidatePicker.MediaCandidate>() }
     val dnsCache = remember(url) { ConcurrentHashMap<String, Pair<Boolean, Long>>() }
@@ -283,12 +285,12 @@ fun WebViewSnifferDialog(
             } else false
         }
         if (shouldProbe) {
-            CoroutineScope(Dispatchers.IO).launch {
+            probeScope.launch(Dispatchers.IO) {
                 val (headType, headLength) = SnifferHeadProbe.fetchMeta(candidate, referer, mergeCookies(candidate, referer))
-                if (headType != null || headLength != null) {
+                if (!captured.get() && (headType != null || headLength != null)) {
                     synchronized(candidates) {
                         val idx = candidates.indexOfFirst { it.url == candidate }
-                        if (idx >= 0) {
+                        if (idx >= 0 && !captured.get()) {
                             val prev = candidates[idx]
                             candidates[idx] = prev.copy(
                                 contentType = headType ?: prev.contentType,
@@ -447,6 +449,15 @@ fun WebViewSnifferDialog(
                         webView.loadUrl("about:blank")
                         webView.clearHistory()
                         webView.clearCache(false)
+                        val manager = CookieManager.getInstance()
+                        val instagramCookies = if (ProfileMediaExtractor.hasInstagramSession()) manager.getCookie("https://www.instagram.com/") else null
+                        WebStorage.getInstance().deleteAllData()
+                        manager.removeAllCookies {
+                            instagramCookies?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() }?.forEach {
+                                manager.setCookie("https://www.instagram.com/", "$it; Path=/; Secure")
+                            }
+                            manager.flush()
+                        }
                         webView.destroy()
                     },
                 )

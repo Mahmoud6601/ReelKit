@@ -1,5 +1,8 @@
 package com.reelkit.app.ui.screens
 
+import com.reelkit.app.vault.VaultIntakeItem
+import com.reelkit.app.vault.VaultIntakeManifest
+import com.reelkit.app.vault.writeVaultIntakeManifest
 import android.app.Activity
 import android.net.Uri
 import android.os.Build
@@ -474,7 +477,15 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                             sheetError = null
                             runCatching {
                                 if (container.preferences.preferences.first().vaultPinHash == null) {
-                                    onOpenTool("vault", item.filePath?.let(::File)?.let { MediaStoreSaver.prepareShareUri(context, it) } ?: item.uriString.toUri())
+                                    val entry = VaultIntakeItem(
+                                        sourceUriOrPath = item.filePath?.let { Uri.fromFile(File(it)).toString() } ?: item.uriString,
+                                        deleteFilePathsAfterImport = listOfNotNull(item.filePath),
+                                        sourceLibraryMediaId = item.id,
+                                        mediaStoreDeleteUri = if (item.filePath == null) MediaStoreSaver.resolveMediaStoreDeleteUri(context, item.uriString.toUri())?.toString() else null,
+                                    )
+                                    val manifest = withContext(Dispatchers.IO) { writeVaultIntakeManifest(context, listOf(entry)) }
+                                    selectedId = null
+                                    onOpenTool("vault", Uri.fromFile(manifest))
                                     return@launch
                                 }
                                 val (source, tempSource, output) = withContext(Dispatchers.IO) {
