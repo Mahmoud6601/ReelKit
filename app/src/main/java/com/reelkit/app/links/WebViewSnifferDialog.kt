@@ -61,10 +61,10 @@ internal fun buildInstagramRestoredCookieStrings(rawCookieHeader: String): List<
 internal fun isNonInstagramWebHost(url: String): Boolean {
     val uri = runCatching { URI(url) }.getOrNull() ?: return false
     if (uri.scheme?.lowercase(Locale.ROOT) !in setOf("http", "https")) return false
-    return uri.host?.lowercase(Locale.ROOT)?.let {
-        !ProfileMediaExtractor.isAllowedInstagramAuthHost(it) &&
-            it != "cdninstagram.com" && !it.endsWith(".cdninstagram.com") &&
-            it != "fbcdn.net" && !it.endsWith(".fbcdn.net")
+    return uri.host?.lowercase(Locale.ROOT)?.let { host ->
+        host != "instagram.com" && !host.endsWith(".instagram.com") &&
+            host != "cdninstagram.com" && !host.endsWith(".cdninstagram.com") &&
+            host != "fbcdn.net" && !host.endsWith(".fbcdn.net")
     } == true
 }
 

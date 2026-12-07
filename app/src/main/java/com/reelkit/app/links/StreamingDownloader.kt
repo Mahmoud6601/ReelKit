@@ -228,13 +228,27 @@ object FastMp4Muxer {
     internal fun computeMuxBufferSize(videoMaxInput: Int, audioMaxInput: Int): Int =
         maxOf(videoMaxInput, audioMaxInput, 2 * 1024 * 1024).coerceAtMost(32 * 1024 * 1024)
 
-    internal fun computePtsOffsets(videoFirstPts: Long, audioFirstPts: Long): Pair<Long, Long> {
-        val vStart = videoFirstPts.coerceAtLeast(0L)
-        val aStart = audioFirstPts.coerceAtLeast(0L)
-        return if (kotlin.math.abs(vStart - aStart) <= 5_000_000L) {
-            val shared = minOf(vStart, aStart)
-            shared to shared
-        } else vStart to aStart
+    internal fun computePtsOffsets(minVideoPts: Long, minAudioPts: Long): Pair<Long, Long> {
+        val minPts = minOf(minVideoPts, minAudioPts)
+        val maxPts = maxOf(minVideoPts, minAudioPts)
+        val withinSyncWindow = if (minPts <= Long.MAX_VALUE - 5_000_000L) {
+            maxPts <= minPts + 5_000_000L
+        } else {
+            true
+        }
+        return if (withinSyncWindow) minPts to minPts else minVideoPts to minAudioPts
+    }
+
+    private fun scanInitialMinPts(extractor: MediaExtractor, maxSamples: Int = 16): Long? {
+        var minPts: Long? = null
+        var samplesScanned = 0
+        while (samplesScanned < maxSamples && extractor.sampleTrackIndex >= 0) {
+            minPts = minOf(minPts ?: extractor.sampleTime, extractor.sampleTime)
+            samplesScanned++
+            if (!extractor.advance()) break
+        }
+        if (minPts != null) extractor.seekTo(0L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+        return minPts
     }
 
     fun hasAudioTrack(file: File): Boolean {
@@ -279,15 +293,15 @@ object FastMp4Muxer {
             val bufferSize = computeMuxBufferSize(maxInput(videoFormat), maxInput(audioFormat))
             val buffer = try { ByteBuffer.allocateDirect(bufferSize) } catch (_: OutOfMemoryError) { ByteBuffer.allocate(bufferSize) }
             val info = MediaCodec.BufferInfo()
-            fun skipPreRoll(extractor: MediaExtractor): Boolean {
-                while (extractor.sampleTime < 0L) {
-                    if (!extractor.advance()) return false
-                }
-                return true
+            val minVideoPts = scanInitialMinPts(videoExtractor)
+            val minAudioPts = scanInitialMinPts(audioExtractor)
+            var videoActive = minVideoPts != null && videoExtractor.sampleTrackIndex >= 0
+            var audioActive = minAudioPts != null && audioExtractor.sampleTrackIndex >= 0
+            val (videoOffset, audioOffset) = if (minVideoPts != null && minAudioPts != null) {
+                computePtsOffsets(minVideoPts, minAudioPts)
+            } else {
+                (minVideoPts ?: 0L) to (minAudioPts ?: 0L)
             }
-            var videoActive = skipPreRoll(videoExtractor)
-            var audioActive = skipPreRoll(audioExtractor)
-            val (videoOffset, audioOffset) = computePtsOffsets(videoExtractor.sampleTime, audioExtractor.sampleTime)
             var lastVideoPts = -1L
             var lastAudioPts = -1L
             while (videoActive || audioActive) {
@@ -307,7 +321,7 @@ object FastMp4Muxer {
                     muxer.writeSampleData(if (isVideo) outVideoTrack else outAudioTrack, buffer, info)
                     if (isVideo) lastVideoPts = normalizedPts else lastAudioPts = normalizedPts
                 }
-                val active = sampleSize >= 0 && extractor.advance()
+                val active = sampleSize >= 0 && extractor.advance() && extractor.sampleTrackIndex >= 0
                 if (isVideo) videoActive = active else audioActive = active
             }
             muxer.stop()

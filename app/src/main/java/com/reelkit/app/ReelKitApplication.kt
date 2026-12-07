@@ -24,7 +24,7 @@ class ReelKitApplication : Application() {
             runCatching { File(cacheDir, "vault_play").deleteRecursively() }
             runCatching {
                 cacheDir.listFiles()?.forEach { f ->
-                    if (f.name.startsWith("vault_source_") || f.name.endsWith(".part")) f.deleteRecursively()
+                    if (f.name.startsWith("vault_source_") || f.name.startsWith("vault_lib_") || f.name.endsWith(".part")) f.deleteRecursively()
                 }
             }
             val shareCutoff = System.currentTimeMillis() - 60 * 60 * 1000L

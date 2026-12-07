@@ -1,6 +1,5 @@
 package com.reelkit.app.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.reelkit.app.ads.findActivity
 import com.reelkit.app.data.prefs.ThemeMode
 
 private val Obsidian = Color(0xFF0B0D14)
@@ -178,7 +178,7 @@ fun ReelKitTheme(themeMode: ThemeMode, content: @Composable () -> Unit) {
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val window = view.context.findActivity()?.window ?: return@SideEffect
             val insets = WindowCompat.getInsetsController(window, view)
             insets.isAppearanceLightStatusBars = !isDark
             insets.isAppearanceLightNavigationBars = !isDark

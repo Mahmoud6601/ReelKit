@@ -1,5 +1,6 @@
 package com.reelkit.app.service
 
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -18,6 +19,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+
+@SuppressLint("InlinedApi")
+internal fun resolveForegroundServiceType(sdkInt: Int): Int = when {
+    sdkInt >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+    sdkInt >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+    else -> 0
+}
 
 class MediaProcessingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -63,9 +71,9 @@ class MediaProcessingService : Service() {
     private fun stopSafely(startId: Int? = null) {
         if (!foregroundStarted) {
             // Ensure startForegroundService callers never trigger ForegroundServiceDidNotStartInTimeException.
-            show(1f, getString(R.string.processing_done))
+            runCatching { show(1f, getString(R.string.processing_done)) }
         }
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         foregroundStarted = false
         if (startId != null) stopSelf(startId) else stopSelf()
     }
@@ -93,12 +101,12 @@ class MediaProcessingService : Service() {
             .setProgress(100, (progress * 100).toInt(), progress <= 0f)
             .addAction(0, getString(R.string.cancel), cancel)
             .build()
-        val type = when {
-            Build.VERSION.SDK_INT >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-            Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            else -> 0
+        val type = resolveForegroundServiceType(Build.VERSION.SDK_INT)
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, notification, type)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, type)
         foregroundStarted = true
     }
 

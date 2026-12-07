@@ -8,6 +8,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import com.reelkit.app.R
+import com.reelkit.app.ads.findActivity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -26,7 +27,7 @@ suspend fun <T> runWithVaultAuth(
     return try {
         block()
     } catch (_: UserNotAuthenticatedException) {
-        val hostActivity = context as? FragmentActivity
+        val hostActivity = context.findActivity() as? FragmentActivity
             ?: throw IllegalStateException(context.getString(R.string.vault_auth_required))
         val authed = withContext(Dispatchers.Main.immediate) {
             suspendCancellableCoroutine { cont ->

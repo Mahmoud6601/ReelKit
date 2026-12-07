@@ -17,6 +17,43 @@ data class VaultIntakeItem(
 @Serializable
 data class VaultIntakeManifest(val items: List<VaultIntakeItem>)
 
+class VaultSourceMissingException(message: String, cause: Throwable? = null) : java.io.IOException(message, cause)
+
+internal data class VaultIntakeResult(
+    val importedCount: Int,
+    val skippedMissingCount: Int,
+    val lastSkippedMessage: String? = null,
+)
+
+internal fun parseVaultIntakeManifestItems(text: String): List<VaultIntakeItem>? {
+    val trimmed = text.trimStart()
+    if (trimmed.isEmpty()) return emptyList()
+    if (trimmed.startsWith("{")) {
+        return try {
+            Json.decodeFromString<VaultIntakeManifest>(text).items
+        } catch (_: kotlinx.serialization.SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+    val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    val validLegacyUris = lines.all { it.startsWith("file:") || it.startsWith("content:") || it.startsWith("/") }
+    return if (validLegacyUris) lines.map { VaultIntakeItem(it) } else null
+}
+
+internal fun writeManifestFileAtomically(target: File, items: List<VaultIntakeItem>) {
+    val staged = File(target.parentFile, "${target.name}.tmp")
+    try {
+        staged.writeText(Json.encodeToString(VaultIntakeManifest(items)))
+        try {
+            java.nio.file.Files.move(staged.toPath(), target.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(staged.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally { staged.delete() }
+}
+
 @Synchronized
 fun writeVaultIntakeManifest(context: Context, items: List<VaultIntakeItem>): File {
     val directory = File(context.cacheDir, "vault_intake").apply { mkdirs() }
@@ -33,7 +70,7 @@ fun writeVaultIntakeManifest(context: Context, items: List<VaultIntakeItem>): Fi
         return pending
     }
     return File(directory, "intake_${System.nanoTime()}.rki").apply {
-        writeText(Json.encodeToString(VaultIntakeManifest(items)))
+        writeManifestFileAtomically(this, items)
     }
 }
 
@@ -41,12 +78,22 @@ internal suspend fun consumeVaultIntake(
     imports: List<VaultIntakeItem>,
     batchFile: File?,
     importAndCleanup: suspend (VaultIntakeItem) -> Unit,
-) {
+): VaultIntakeResult {
     val remaining = imports.toMutableList()
+    var importedCount = 0
+    var skippedMissingCount = 0
+    var lastSkippedMessage: String? = null
     try {
         for (entry in imports) {
-            importAndCleanup(entry)
-            remaining.removeAt(0)
+            try {
+                importAndCleanup(entry)
+                remaining.removeAt(0)
+                importedCount++
+            } catch (e: VaultSourceMissingException) {
+                remaining.removeAt(0)
+                skippedMissingCount++
+                lastSkippedMessage = e.message
+            }
         }
     } finally {
         if (batchFile != null) {
@@ -54,16 +101,9 @@ internal suspend fun consumeVaultIntake(
             if (remaining.isEmpty()) {
                 check(!batchFile.exists() || batchFile.delete()) { "Could not remove completed vault intake" }
             } else {
-                val staged = File(batchFile.parentFile, "${batchFile.name}.tmp")
-                try {
-                    staged.writeText(Json.encodeToString(VaultIntakeManifest(remaining)))
-                    try {
-                        java.nio.file.Files.move(staged.toPath(), batchFile.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                    } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
-                        java.nio.file.Files.move(staged.toPath(), batchFile.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-                    }
-                } finally { staged.delete() }
+                writeManifestFileAtomically(batchFile, remaining)
             }
         }
     }
+    return VaultIntakeResult(importedCount, skippedMissingCount, lastSkippedMessage)
 }

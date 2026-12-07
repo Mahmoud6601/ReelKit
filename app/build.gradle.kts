@@ -1,4 +1,10 @@
 import java.util.Properties
+import org.gradle.api.file.Directory
+import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
     alias(libs.plugins.android.application)
@@ -25,6 +31,34 @@ val testAdMobAppId = "ca-app-pub-3940256099942544~3347511713"
 val testAdMobBannerId = "ca-app-pub-3940256099942544/6300978111"
 val testAdMobInterstitialId = "ca-app-pub-3940256099942544/1033173712"
 val testAdMobRewardedId = "ca-app-pub-3940256099942544/5224354917"
+
+val robolectricSdk28 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+val robolectricSdk35 by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+    isTransitive = false
+}
+
+val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdk")
+val syncRobolectricSdk by tasks.registering(Sync::class) {
+    from(robolectricSdk28, robolectricSdk35)
+    into(robolectricSdkDir)
+}
+
+class RobolectricSdkArguments(
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    val robolectricSdkDir: Provider<Directory>,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> = listOf(
+        "-Drobolectric.offline=true",
+        "-Drobolectric.dependency.dir=${robolectricSdkDir.get().asFile.absolutePath}",
+    )
+}
 
 android {
     namespace = "com.reelkit.app"
@@ -79,6 +113,12 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    testOptions {
+        unitTests.all { testTask ->
+            testTask.dependsOn(syncRobolectricSdk)
+            testTask.jvmArgumentProviders.add(RobolectricSdkArguments(robolectricSdkDir))
+        }
+    }
 }
 
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
@@ -124,6 +164,8 @@ dependencies {
     implementation(libs.jump3r)
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")
+    robolectricSdk28("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i7")
+    robolectricSdk35("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)

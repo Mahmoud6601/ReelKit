@@ -7,6 +7,7 @@ import android.app.Activity
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -447,7 +448,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                             onClick = {
                                 scope.launch {
                                     container.database.mediaDao().moveToCollection(item.id, c.id)
-                                    (context as? android.app.Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
+                                    com.reelkit.app.ads.AdManager.maybeShowInterstitial(context)
                                     snackbarHostState.showSnackbar(context.getString(R.string.saved_to_collection))
                                 }
                             },
@@ -490,6 +491,21 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                 }
                                 val (source, tempSource, output) = withContext(Dispatchers.IO) {
                                     val existingFile = item.filePath?.let(::File)?.takeIf { it.isFile }
+                                    val sourceUri = item.uriString.toUri()
+                                    val expectedBytes = existingFile?.length()
+                                        ?: runCatching {
+                                            context.contentResolver.query(sourceUri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                                                val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                                                if (cursor.moveToFirst() && sizeIndex >= 0 && !cursor.isNull(sizeIndex)) {
+                                                    cursor.getLong(sizeIndex).takeIf { it >= 0L }
+                                                } else null
+                                            }
+                                        }.getOrNull()
+                                        ?: runCatching {
+                                            context.contentResolver.openAssetFileDescriptor(sourceUri, "r")?.use { it.length.takeIf { size -> size >= 0L } }
+                                        }.getOrNull()
+                                        ?: item.sizeBytes.coerceAtLeast(0L)
+                                    val spaceReserve = 8L * 1024 * 1024
                                     val ext = when (item.mediaType) {
                                         MediaType.IMAGE -> "jpg"
                                         MediaType.STICKER -> "webp"
@@ -497,18 +513,36 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                         MediaType.VIDEO -> "mp4"
                                     }
                                     val copiedTemp = if (existingFile == null) {
+                                        val availableBytes = android.os.StatFs(context.cacheDir.absolutePath).availableBytes
+                                        if (availableBytes < spaceReserve || expectedBytes > availableBytes - spaceReserve) {
+                                            throw IllegalStateException(context.getString(R.string.media_no_space))
+                                        }
                                         File(context.cacheDir, "vault_lib_${item.id}.$ext").also { out ->
-                                            context.contentResolver.openInputStream(item.uriString.toUri())?.use { src ->
-                                                out.outputStream().use(src::copyTo)
-                                            } ?: error(context.getString(R.string.read_media_failed))
+                                            try {
+                                                context.contentResolver.openInputStream(sourceUri)?.use { src ->
+                                                    out.outputStream().use(src::copyTo)
+                                                } ?: error(context.getString(R.string.read_media_failed))
+                                            } catch (t: Throwable) {
+                                                out.delete()
+                                                throw t
+                                            }
                                         }
                                     } else null
                                     val resolvedSource = existingFile ?: copiedTemp ?: error(context.getString(R.string.read_media_failed))
-                                    val encryptedTarget = File(context.filesDir, "vault/${System.currentTimeMillis()}_${item.id}_${resolvedSource.name}.rkv").also {
-                                        it.parentFile?.mkdirs()
-                                        File(it.parentFile, ".nomedia").createNewFile()
+                                    try {
+                                        val availableBytes = android.os.StatFs(context.filesDir.absolutePath).availableBytes
+                                        if (availableBytes < spaceReserve || resolvedSource.length() > availableBytes - spaceReserve) {
+                                            throw IllegalStateException(context.getString(R.string.media_no_space))
+                                        }
+                                        val encryptedTarget = File(context.filesDir, "vault/${System.currentTimeMillis()}_${item.id}_${resolvedSource.name}.rkv").also {
+                                            it.parentFile?.mkdirs()
+                                            File(it.parentFile, ".nomedia").createNewFile()
+                                        }
+                                        Triple(resolvedSource, copiedTemp, encryptedTarget)
+                                    } catch (t: Throwable) {
+                                        copiedTemp?.delete()
+                                        throw t
                                     }
-                                    Triple(resolvedSource, copiedTemp, encryptedTarget)
                                 }
                                 try {
                                     com.reelkit.app.vault.runWithVaultAuth(context) {
@@ -535,7 +569,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                     deleteOriginal = deletableMediaUri
                                 }
                                 selectedId = null
-                                (context as? android.app.Activity)?.let { com.reelkit.app.ads.AdManager.maybeShowInterstitial(it) }
+                                com.reelkit.app.ads.AdManager.maybeShowInterstitial(context)
                                 snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
                             }.onFailure {
                                 sheetError = it.message

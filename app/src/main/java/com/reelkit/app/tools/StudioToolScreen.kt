@@ -162,7 +162,9 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
             ((targetBytes + 1024 * 1024 - 1) / (1024 * 1024)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         } else 15
         if (StatFs(context.cacheDir.absolutePath).availableBytes < requiredWorkingSpaceBytes(route, metadata.sizeBytes, estimatedTargetMb)) {
-            toolNotice = context.getString(R.string.media_no_space)
+            val noSpaceMsg = context.getString(R.string.media_no_space)
+            validationError = noSpaceMsg
+            scope.launch { snackbarHostState.showSnackbar(noSpaceMsg) }
             return
         }
         val extension = when (route) {
@@ -181,6 +183,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
         val jobTitle = context.getString(titleId)
         showOriginal = false
         toolNotice = null
+        validationError = null
         container.processingJobs.clearArtifacts(route.path)
         var launchedJobId = ""
         val newJobId = container.processingJobs.start(

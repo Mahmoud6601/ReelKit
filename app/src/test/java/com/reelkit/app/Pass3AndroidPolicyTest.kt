@@ -3,6 +3,7 @@ package com.reelkit.app
 import android.app.Activity
 import android.content.ContextWrapper
 import android.graphics.Matrix
+import androidx.fragment.app.FragmentActivity
 import com.reelkit.app.ads.AdManager
 import com.reelkit.app.ads.canFallbackToAdsOnUmpError
 import kotlinx.coroutines.runBlocking
@@ -36,6 +37,9 @@ class Pass3AndroidPolicyTest {
         assertNull(ContextWrapper(RuntimeEnvironment.getApplication()).findActivity())
         val cycle = object : ContextWrapper(null) { override fun getBaseContext() = this }
         assertNull(cycle.findActivity())
+        val fragmentActivity = Robolectric.buildActivity(FragmentActivity::class.java).get()
+        assertSame(fragmentActivity, ContextWrapper(ContextWrapper(fragmentActivity)).findActivity() as? FragmentActivity)
+        assertNull(ContextWrapper(ContextWrapper(activity)).findActivity() as? FragmentActivity)
     }
 
     @Test fun cooldownStartsAtDismissalAfterLongAd() {
@@ -64,6 +68,7 @@ class Pass3AndroidPolicyTest {
         try {
             assertEquals("vault_intake", file.parentFile?.name)
             assertEquals(entries, Json.decodeFromString<VaultIntakeManifest>(file.readText()).items)
+            assertFalse(java.io.File(file.parentFile, "${file.name}.tmp").exists())
             assertEquals(entries, Json.decodeFromString<VaultIntakeManifest>(Json.encodeToString(VaultIntakeManifest(entries))).items)
         } finally { file.delete() }
     }

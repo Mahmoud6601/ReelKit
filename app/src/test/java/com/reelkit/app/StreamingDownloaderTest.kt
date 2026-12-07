@@ -23,14 +23,30 @@ class StreamingDownloaderTest {
         assertEquals(10_000_000L to 10_000_000L, FastMp4Muxer.computePtsOffsets(10_000_000L, 10_080_000L))
         assertEquals(10_000_000L to 10_000_000L, FastMp4Muxer.computePtsOffsets(10_080_000L, 10_000_000L))
         assertEquals(100L to 100L, FastMp4Muxer.computePtsOffsets(100L, 5_000_100L))
-        assertEquals(0L to 0L, FastMp4Muxer.computePtsOffsets(-100L, 200L))
-        assertEquals(0L to 0L, FastMp4Muxer.computePtsOffsets(Long.MIN_VALUE, -1L))
+    }
+
+    @Test fun ptsOffsetsPreserveNegativeEditListAndOpenGopTimelines() {
+        assertEquals(-33_333L to -33_333L, FastMp4Muxer.computePtsOffsets(-33_333L, 0L))
+        assertEquals(-100L to -100L, FastMp4Muxer.computePtsOffsets(-100L, 200L))
+        assertEquals(-100L to -100L, FastMp4Muxer.computePtsOffsets(200L, -100L))
+        assertEquals(-5_000_000L to -5_000_000L, FastMp4Muxer.computePtsOffsets(-5_000_000L, 0L))
     }
 
     @Test fun ptsOffsetsRebaseDisjointTimelinesIndependently() {
         assertEquals(100L to 5_000_101L, FastMp4Muxer.computePtsOffsets(100L, 5_000_101L))
         assertEquals(99_000_000L to 10L, FastMp4Muxer.computePtsOffsets(99_000_000L, 10L))
-        assertEquals(Long.MAX_VALUE to 0L, FastMp4Muxer.computePtsOffsets(Long.MAX_VALUE, -1L))
+        assertEquals(Long.MIN_VALUE to -1L, FastMp4Muxer.computePtsOffsets(Long.MIN_VALUE, -1L))
+        assertEquals(-1L to Long.MIN_VALUE, FastMp4Muxer.computePtsOffsets(-1L, Long.MIN_VALUE))
+        assertEquals(Long.MAX_VALUE to -1L, FastMp4Muxer.computePtsOffsets(Long.MAX_VALUE, -1L))
+        assertEquals(-1L to Long.MAX_VALUE, FastMp4Muxer.computePtsOffsets(-1L, Long.MAX_VALUE))
+        assertEquals(Long.MIN_VALUE to Long.MAX_VALUE, FastMp4Muxer.computePtsOffsets(Long.MIN_VALUE, Long.MAX_VALUE))
+    }
+
+    @Test fun ptsOffsetsHandleSyncWindowAtLongBoundsWithoutOverflow() {
+        assertEquals(Long.MIN_VALUE to Long.MIN_VALUE, FastMp4Muxer.computePtsOffsets(Long.MIN_VALUE, Long.MIN_VALUE + 5_000_000L))
+        assertEquals(Long.MIN_VALUE to Long.MIN_VALUE + 5_000_001L, FastMp4Muxer.computePtsOffsets(Long.MIN_VALUE, Long.MIN_VALUE + 5_000_001L))
+        assertEquals(Long.MAX_VALUE - 5_000_000L to Long.MAX_VALUE - 5_000_000L, FastMp4Muxer.computePtsOffsets(Long.MAX_VALUE, Long.MAX_VALUE - 5_000_000L))
+        assertEquals(Long.MAX_VALUE - 1L to Long.MAX_VALUE - 1L, FastMp4Muxer.computePtsOffsets(Long.MAX_VALUE - 1L, Long.MAX_VALUE))
     }
 
     @Test fun muxAllowsVideoBFramesButRejectsInvalidAndNonIncreasingAudioSamples() {

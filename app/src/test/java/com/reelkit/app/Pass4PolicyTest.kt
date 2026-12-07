@@ -32,10 +32,10 @@ class Pass4PolicyTest {
     }
 
     @Test fun instagramOnlyVisitsIncludeAuthAndCdnButRejectLookalikes() {
-        listOf("https://www.instagram.com/a", "https://instagram.com", "https://s.cdninstagram.com/x", "https://cdninstagram.com", "https://a.fbcdn.net/x", "https://fbcdn.net", "https://WWW.INSTAGRAM.COM", "http://facebook.com", "https://static.fbsbx.com").forEach {
+        listOf("https://www.instagram.com/a", "https://instagram.com", "https://s.cdninstagram.com/x", "https://cdninstagram.com", "https://a.fbcdn.net/x", "https://fbcdn.net", "https://WWW.INSTAGRAM.COM").forEach {
             assertFalse(it, isNonInstagramWebHost(it))
         }
-        listOf("https://example.com", "http://example.org", "https://instagram.com.evil.com", "https://evilcdninstagram.com", "https://evilfbcdn.net").forEach {
+        listOf("https://example.com", "http://example.org", "https://instagram.com.evil.com", "https://evilcdninstagram.com", "https://evilfbcdn.net", "http://facebook.com", "https://www.facebook.com/watch", "https://static.fbsbx.com").forEach {
             assertTrue(it, isNonInstagramWebHost(it))
         }
         listOf("about:blank", "data:text/plain,hello", "blob:https://example.com/42", "not a url").forEach { assertFalse(isNonInstagramWebHost(it)) }
