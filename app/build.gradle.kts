@@ -27,6 +27,29 @@ val hasReleaseKeystore = releaseStoreFile?.isFile == true &&
     !keystoreProps.getProperty("keyAlias").isNullOrBlank() &&
     !keystoreProps.getProperty("keyPassword").isNullOrBlank()
 
+val reelkitVersionCode = providers.gradleProperty("REELKIT_VERSION_CODE").orNull?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+val reelkitVersionName = providers.gradleProperty("REELKIT_VERSION_NAME").orNull?.takeIf { it.isNotBlank() } ?: "1.0.0"
+val allowCiUnsignedRelease = providers.gradleProperty("allowCiUnsignedRelease").orNull?.toBooleanStrictOrNull() ?: false
+
+val verifyReleaseConfig by tasks.registering {
+    onlyIf { !allowCiUnsignedRelease }
+    doLast {
+        if (!hasReleaseKeystore) {
+            throw GradleException("Release build blocked: keystore.properties is missing or incomplete. Pass -PallowCiUnsignedRelease=true only for CI R8 checks.")
+        }
+        for (key in listOf("ADMOB_APP_ID", "ADMOB_BANNER_ID", "ADMOB_INTERSTITIAL_ID", "ADMOB_REWARDED_ID")) {
+            val value = admobProps.getProperty(key)?.trim().orEmpty()
+            if (value.isBlank() || value.startsWith("ca-app-pub-3940256099942544")) {
+                throw GradleException("Release build blocked: admob.properties key $key is missing or still uses a Google test AdMob ID. Pass -PallowCiUnsignedRelease=true only for CI R8 checks.")
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+    dependsOn(verifyReleaseConfig)
+}
+
 val testAdMobAppId = "ca-app-pub-3940256099942544~3347511713"
 val testAdMobBannerId = "ca-app-pub-3940256099942544/6300978111"
 val testAdMobInterstitialId = "ca-app-pub-3940256099942544/1033173712"
@@ -68,8 +91,8 @@ android {
         applicationId = "com.reelkit.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = reelkitVersionCode
+        versionName = reelkitVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

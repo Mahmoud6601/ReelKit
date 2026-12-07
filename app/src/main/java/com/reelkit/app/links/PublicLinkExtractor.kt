@@ -36,14 +36,26 @@ data class ExtractedMedia(
     val items: List<SelectableMediaItem> = emptyList(),
 )
 
-private class InMemoryCookieJar : CookieJar {
+private fun registrableRootDomain(host: String): String {
+    val clean = host.trim().trim('.').lowercase(Locale.ROOT)
+    if (clean.isEmpty()) return ""
+    return "https://$clean/".toHttpUrlOrNull()?.topPrivateDomain() ?: clean
+}
+
+internal class InMemoryCookieJar : CookieJar {
     private val cookiesByKey = LinkedHashMap<String, Cookie>()
+    private val instagramCookieKeys = mutableSetOf<String>()
 
     @Synchronized
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         cookies.forEach { cookie ->
             val key = "${cookie.domain}|${cookie.path}|${cookie.name}"
             cookiesByKey[key] = cookie
+            if (registrableRootDomain(url.host) == "instagram.com") {
+                instagramCookieKeys.add(key)
+            } else {
+                instagramCookieKeys.remove(key)
+            }
         }
     }
 
@@ -58,27 +70,25 @@ private class InMemoryCookieJar : CookieJar {
     fun cookieHeaderFor(targetUrl: String, pageUrl: String): String? {
         val now = System.currentTimeMillis()
         cookiesByKey.entries.removeIf { it.value.expiresAt < now }
-        val target = targetUrl.toHttpUrlOrNull()
-        val page = pageUrl.toHttpUrlOrNull()
+        instagramCookieKeys.retainAll(cookiesByKey.keys)
+        val target = targetUrl.toHttpUrlOrNull() ?: return null
+        val pageRoot = pageUrl.toHttpUrlOrNull()?.host?.let(::registrableRootDomain)
+        val targetRoot = registrableRootDomain(target.host)
         val matched = LinkedHashMap<String, String>()
-        if (target != null) {
-            cookiesByKey.values.filter { it.matches(target) }.forEach { matched[it.name] = it.value }
-            // Also include parent-domain session cookies if CDN host shares the root domain.
-            val targetRoot = rootDomain(target.host)
-            cookiesByKey.values
-                .filter { rootDomain(it.domain) == targetRoot }
-                .forEach { matched.putIfAbsent(it.name, it.value) }
-        }
-        if (matched.isEmpty() && page != null) {
-            cookiesByKey.values.filter { it.matches(page) }.forEach { matched[it.name] = it.value }
+        cookiesByKey.values.filter { it.matches(target) }.forEach { matched[it.name] = it.value }
+        cookiesByKey.values
+            .filter { registrableRootDomain(it.domain) == targetRoot && (!it.secure || target.isHttps) }
+            .forEach { matched.putIfAbsent(it.name, it.value) }
+        if (pageRoot == "instagram.com" && targetRoot in setOf("instagram.com", "cdninstagram.com", "fbcdn.net")) {
+            cookiesByKey.entries
+                .filter { (key, cookie) ->
+                    key in instagramCookieKeys && registrableRootDomain(cookie.domain) == "instagram.com" &&
+                        (!cookie.secure || target.isHttps)
+                }
+                .forEach { (_, cookie) -> matched.putIfAbsent(cookie.name, cookie.value) }
         }
         if (matched.isEmpty()) return null
         return matched.entries.joinToString("; ") { "${it.key}=${it.value}" }
-    }
-
-    private fun rootDomain(host: String): String {
-        val parts = host.trimStart('.').lowercase(Locale.ROOT).split('.')
-        return if (parts.size >= 2) parts.takeLast(2).joinToString(".") else host.lowercase(Locale.ROOT)
     }
 }
 
@@ -1164,7 +1174,7 @@ object PublicLinkExtractor {
                                 }
                             }
                             LinkPlatform.INSTAGRAM -> {
-                                val cookiesNow = session ?: jar.cookieHeaderFor(usedPageUrl, usedPageUrl)
+                                val cookiesNow = jar.cookieHeaderFor(usedPageUrl, usedPageUrl)
                                 val carousel = parseInstagramCarouselItems(body, cookiesNow)
                                 if (carousel.size > 1) {
                                     multiItems = carousel
@@ -1260,7 +1270,7 @@ object PublicLinkExtractor {
             when {
                 multiItems.size > 1 -> {
                     val first = multiItems.first()
-                    val cookieHeader = session ?: jar.cookieHeaderFor(first.mediaUrl, usedPageUrl)
+                    val cookieHeader = jar.cookieHeaderFor(first.mediaUrl, usedPageUrl)
                     ExtractedMedia(
                         mediaUrl = first.mediaUrl,
                         platform = effectivePlatform,
@@ -1269,7 +1279,7 @@ object PublicLinkExtractor {
                         userAgent = usedUa,
                         mediaKind = first.mediaKind,
                         qualityLabel = first.qualityLabel ?: qualityLabel,
-                        items = multiItems.map { it.copy(cookies = it.cookies ?: cookieHeader) },
+                        items = multiItems.map { it.copy(cookies = jar.cookieHeaderFor(it.mediaUrl, usedPageUrl)) },
                     )
                 }
                 safeVideo != null -> {
@@ -1277,7 +1287,7 @@ object PublicLinkExtractor {
                         ?: if (effectivePlatform == LinkPlatform.REDDIT && redditPair?.first != null) {
                             resolveRedditAudioUrl(safeVideo)?.takeIf { PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed }
                         } else null
-                    val cookieHeader = session ?: jar.cookieHeaderFor(safeVideo, usedPageUrl)
+                    val cookieHeader = jar.cookieHeaderFor(safeVideo, usedPageUrl)
                     ExtractedMedia(
                         mediaUrl = safeVideo,
                         platform = effectivePlatform,
@@ -1291,7 +1301,7 @@ object PublicLinkExtractor {
                     )
                 }
                 safeImage != null -> {
-                    val cookieHeader = session ?: jar.cookieHeaderFor(safeImage, usedPageUrl)
+                    val cookieHeader = jar.cookieHeaderFor(safeImage, usedPageUrl)
                     ExtractedMedia(
                         mediaUrl = safeImage,
                         platform = effectivePlatform,

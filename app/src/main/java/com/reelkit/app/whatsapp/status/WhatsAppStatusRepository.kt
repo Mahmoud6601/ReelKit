@@ -9,6 +9,8 @@ import android.provider.DocumentsContract
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import com.reelkit.app.data.prefs.UserPreferencesRepository
+import com.reelkit.app.data.prefs.UserPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.io.File
 
@@ -42,7 +44,38 @@ internal fun listLegacyStatusDirectories(candidateDirs: List<File>): StatusListi
     return if (foundReadableStatusDir) StatusListing.Empty else StatusListing.PermissionRequired
 }
 
-class WhatsAppStatusRepository(private val context: Context, private val prefs: UserPreferencesRepository) {
+class WhatsAppStatusRepository internal constructor(
+    private val context: Context,
+    private val prefs: UserPreferencesRepository,
+    private val takePersistablePermission: (Uri) -> Unit = { uri ->
+        context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    },
+    private val releasePersistablePermission: (Uri) -> Unit = { uri ->
+        context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    },
+    private val treeListingProvider: ((String) -> List<DocumentFile>)? = null,
+) {
+    constructor(context: Context, prefs: UserPreferencesRepository) : this(
+        context = context,
+        prefs = prefs,
+        takePersistablePermission = { uri ->
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        },
+        releasePersistablePermission = { uri ->
+            context.contentResolver.releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        },
+        treeListingProvider = null,
+    )
+
+    private fun UserPreferences.savedTree(source: StatusSource): String? = when (source) {
+        StatusSource.WHATSAPP -> whatsappTreeUri
+        StatusSource.BUSINESS -> whatsappBusinessTreeUri
+        StatusSource.CUSTOM -> customStatusTreeUri
+    }
+
+    private fun UserPreferences.otherSavedTrees(source: StatusSource): List<String> =
+        StatusSource.entries.filter { it != source }.mapNotNull { savedTree(it) }
+
     fun pickerIntent(source: StatusSource): Intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
         val initial = when (source) {
             StatusSource.WHATSAPP -> "content://com.android.externalstorage.documents/document/primary%3AAndroid%2Fmedia%2Fcom.whatsapp%2FWhatsApp%2FMedia%2F.Statuses".toUri()
@@ -54,14 +87,17 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
     }
 
     suspend fun acceptTree(source: StatusSource, uri: Uri) {
-        context.contentResolver.takePersistableUriPermission(
-            uri,
-            Intent.FLAG_GRANT_READ_URI_PERMISSION,
-        )
+        val preferences = prefs.preferences.first()
+        val oldSaved = preferences.savedTree(source)
+        val otherSaved = preferences.otherSavedTrees(source)
+        takePersistablePermission(uri)
         when (source) {
             StatusSource.WHATSAPP -> prefs.setWhatsAppTree(uri.toString())
             StatusSource.BUSINESS -> prefs.setWhatsAppBusinessTree(uri.toString())
             StatusSource.CUSTOM -> prefs.setCustomStatusTree(uri.toString())
+        }
+        if (!oldSaved.isNullOrBlank() && oldSaved != uri.toString() && oldSaved !in otherSaved) {
+            runCatching { releasePersistablePermission(oldSaved.toUri()) }
         }
     }
 
@@ -84,9 +120,12 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
         }
         if (saved != null) {
             try {
-                val root = DocumentFile.fromTreeUri(context, saved.toUri()) ?: return StatusListing.PermissionRequired
-                val targetRoot = resolveStatusRoot(root)
-                val children = targetRoot.listFiles().filter { it.isFile && !it.name.orEmpty().equals(".nomedia", true) }
+                val listed = treeListingProvider?.invoke(saved) ?: run {
+                    val root = DocumentFile.fromTreeUri(context, saved.toUri())
+                        ?: throw IllegalStateException("Status tree unavailable")
+                    resolveStatusRoot(root).listFiles().toList()
+                }
+                val children = listed.filter { it.isFile && !it.name.orEmpty().equals(".nomedia", true) }
                 val images = mutableListOf<Uri>()
                 val videos = mutableListOf<Uri>()
                 children.forEach { child ->
@@ -98,12 +137,10 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
                     }
                 }
                 return if (images.isEmpty() && videos.isEmpty()) StatusListing.Empty else StatusListing.Ready(images, videos)
-            } catch (_: SecurityException) {
-                runCatching {
-                    context.contentResolver.releasePersistableUriPermission(
-                        saved.toUri(),
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (saved !in preferences.otherSavedTrees(source)) {
+                    runCatching { releasePersistablePermission(saved.toUri()) }
                 }
                 when (source) {
                     StatusSource.WHATSAPP -> prefs.setWhatsAppTree(null)

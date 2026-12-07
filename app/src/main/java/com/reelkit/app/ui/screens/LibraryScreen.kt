@@ -6,6 +6,7 @@ import com.reelkit.app.vault.writeVaultIntakeManifest
 import android.app.Activity
 import android.net.Uri
 import android.os.Build
+import android.os.StatFs
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -489,7 +490,7 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                     onOpenTool("vault", Uri.fromFile(manifest))
                                     return@launch
                                 }
-                                val (source, tempSource, output) = withContext(Dispatchers.IO) {
+                                val (existingFile, sourceUri, output) = withContext(Dispatchers.IO) {
                                     val existingFile = item.filePath?.let(::File)?.takeIf { it.isFile }
                                     val sourceUri = item.uriString.toUri()
                                     val expectedBytes = existingFile?.length()
@@ -512,54 +513,46 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                         MediaType.AUDIO -> "m4a"
                                         MediaType.VIDEO -> "mp4"
                                     }
-                                    val copiedTemp = if (existingFile == null) {
-                                        val availableBytes = android.os.StatFs(context.cacheDir.absolutePath).availableBytes
-                                        if (availableBytes < spaceReserve || expectedBytes > availableBytes - spaceReserve) {
-                                            throw IllegalStateException(context.getString(R.string.media_no_space))
-                                        }
-                                        File(context.cacheDir, "vault_lib_${item.id}.$ext").also { out ->
-                                            try {
-                                                context.contentResolver.openInputStream(sourceUri)?.use { src ->
-                                                    out.outputStream().use(src::copyTo)
-                                                } ?: error(context.getString(R.string.read_media_failed))
-                                            } catch (t: Throwable) {
-                                                out.delete()
-                                                throw t
-                                            }
-                                        }
-                                    } else null
-                                    val resolvedSource = existingFile ?: copiedTemp ?: error(context.getString(R.string.read_media_failed))
-                                    try {
-                                        val availableBytes = android.os.StatFs(context.filesDir.absolutePath).availableBytes
-                                        if (availableBytes < spaceReserve || resolvedSource.length() > availableBytes - spaceReserve) {
-                                            throw IllegalStateException(context.getString(R.string.media_no_space))
-                                        }
-                                        val encryptedTarget = File(context.filesDir, "vault/${System.currentTimeMillis()}_${item.id}_${resolvedSource.name}.rkv").also {
-                                            it.parentFile?.mkdirs()
-                                            File(it.parentFile, ".nomedia").createNewFile()
-                                        }
-                                        Triple(resolvedSource, copiedTemp, encryptedTarget)
-                                    } catch (t: Throwable) {
-                                        copiedTemp?.delete()
-                                        throw t
+                                    val availableBytes = StatFs(context.filesDir.absolutePath).availableBytes
+                                    if (availableBytes < spaceReserve || expectedBytes > availableBytes - spaceReserve) {
+                                        throw IllegalStateException(context.getString(R.string.media_no_space))
                                     }
+                                    val stem = (existingFile?.nameWithoutExtension ?: item.title)
+                                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                        .trim('_')
+                                        .take(80)
+                                        .ifBlank { "media" }
+                                    val resolvedExt = existingFile?.extension
+                                        ?.replace(Regex("[^A-Za-z0-9]"), "")
+                                        ?.take(5)
+                                        ?.ifBlank { null }
+                                        ?: ext
+                                    val safeBaseName = "$stem.$resolvedExt"
+                                    val encryptedTarget = File(context.filesDir, "vault/${System.currentTimeMillis()}_${item.id}_$safeBaseName.rkv").also {
+                                        it.parentFile?.mkdirs()
+                                        File(it.parentFile, ".nomedia").createNewFile()
+                                    }
+                                    Triple(existingFile, sourceUri, encryptedTarget)
                                 }
                                 try {
                                     com.reelkit.app.vault.runWithVaultAuth(context) {
-                                        withContext(Dispatchers.IO) { VaultCrypto.encrypt(source, output, context) }
+                                        withContext(Dispatchers.IO) {
+                                            (existingFile?.inputStream() ?: context.contentResolver.openInputStream(sourceUri)
+                                                ?: error(context.getString(R.string.read_media_failed))).use { src ->
+                                                VaultCrypto.encrypt(src, output, context = context)
+                                            }
+                                        }
                                     }
                                 } catch (t: Throwable) {
-                                    withContext(Dispatchers.IO) { output.delete() }
+                                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { output.delete() }
                                     throw t
-                                } finally {
-                                    withContext(Dispatchers.IO) { tempSource?.delete() }
                                 }
                                 try {
                                     container.database.mediaDao().upsert(
                                         item.copy(filePath = output.absolutePath, uriString = Uri.fromFile(output).toString(), isInVault = true),
                                     )
                                 } catch (t: Throwable) {
-                                    withContext(Dispatchers.IO) { output.delete() }
+                                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { output.delete() }
                                     throw t
                                 }
                                 withContext(Dispatchers.IO) { item.filePath?.let(::File)?.takeIf { it.isFile }?.delete() }

@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.reelkit.app.MainActivity
 import com.reelkit.app.R
+import com.reelkit.app.ReelKitApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,20 +41,29 @@ internal fun tryPromoteServiceToForeground(
     false
 }
 
+internal fun handleTimeoutWith(startId: Int, stopNow: (Int) -> Unit, cancelAsync: () -> Unit) {
+    stopNow(startId)
+    cancelAsync()
+}
+
 class MediaProcessingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var title = "ReelKit"
-    private var foregroundStarted = false
+    internal var foregroundStarted = false
+        private set
     private var stoppingSafely = false
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
+
+    private fun safeString(resId: Int, fallback: String): String =
+        runCatching { getString(resId) }.getOrDefault(fallback)
 
     override fun onCreate() {
         super.onCreate()
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, getString(R.string.processing_channel), NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL_ID, safeString(R.string.processing_channel, "Media processing"), NotificationManager.IMPORTANCE_LOW),
         )
         serviceScope.launch {
-            (application as com.reelkit.app.ReelKitApplication).container.processingJobs.state.collectLatest { state ->
+            (application as? ReelKitApplication)?.containerOrNull()?.processingJobs?.state?.collectLatest { state ->
                 when (state) {
                     is ProcessingJobState.Running -> {
                         title = state.title
@@ -69,17 +79,17 @@ class MediaProcessingService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> {
-                title = intent.getStringExtra(EXTRA_TITLE) ?: getString(R.string.processing)
-                show(0f, getString(R.string.processing))
+                title = intent.getStringExtra(EXTRA_TITLE) ?: safeString(R.string.processing, "Processing…")
+                show(0f, safeString(R.string.processing, "Processing…"))
             }
             ACTION_CANCEL -> {
                 serviceScope.launch {
-                    (application as com.reelkit.app.ReelKitApplication).container.processingJobs.cancel()
+                    (application as? ReelKitApplication)?.containerOrNull()?.processingJobs?.cancel()
                 }
             }
             ACTION_STOP -> stopSafely(startId)
             else -> {
-                val current = (application as com.reelkit.app.ReelKitApplication).container.processingJobs.state.value
+                val current = (application as? ReelKitApplication)?.containerOrNull()?.processingJobs?.state?.value
                 if (current is ProcessingJobState.Running) {
                     title = current.title
                     show(current.progressFloat, current.stepLabel)
@@ -97,7 +107,7 @@ class MediaProcessingService : Service() {
         try {
             if (!foregroundStarted) {
                 // Ensure startForegroundService callers never trigger ForegroundServiceDidNotStartInTimeException.
-                runCatching { show(1f, getString(R.string.processing_done)) }
+                runCatching { show(1f, safeString(R.string.processing_done, "Finishing output")) }
             }
             runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
             runCatching { manager.cancel(NOTIFICATION_ID) }
@@ -108,7 +118,7 @@ class MediaProcessingService : Service() {
         }
     }
 
-    private fun show(progress: Float, step: String) {
+    internal fun show(progress: Float, step: String) {
         val cancel = PendingIntent.getService(
             this,
             41,
@@ -124,13 +134,17 @@ class MediaProcessingService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle(title)
-            .setContentText(step.ifBlank { getString(R.string.processing) })
+            .setContentText(step.ifBlank { safeString(R.string.processing, "Processing…") })
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(100, (progress * 100).toInt(), progress <= 0f)
-            .addAction(0, getString(R.string.cancel), cancel)
+            .addAction(0, safeString(R.string.cancel, "Cancel"), cancel)
             .build()
+        if (foregroundStarted) {
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
+            return
+        }
         val promoted = tryPromoteServiceToForeground(
             sdkInt = Build.VERSION.SDK_INT,
             startWithType = { type ->
@@ -158,13 +172,19 @@ class MediaProcessingService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) { handleTimeout(startId) }
 
-    private fun handleTimeout(startId: Int) {
-        serviceScope.launch {
-            runCatching {
-                (application as com.reelkit.app.ReelKitApplication).container.processingJobs.cancel()
+    internal fun handleTimeout(startId: Int) {
+        val jobs = (application as? ReelKitApplication)?.containerOrNull()?.processingJobs
+        handleTimeoutWith(
+            startId = startId,
+            stopNow = { stopSafely(it) },
+            cancelAsync = {
+                if (jobs != null) {
+                    CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+                        runCatching { jobs.cancel() }
+                    }
+                }
             }
-            stopSafely(startId)
-        }
+        )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

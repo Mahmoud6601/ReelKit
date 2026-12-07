@@ -41,7 +41,7 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon --console=plain
 
       - name: Build Minified Release APK (R8 check)
-        run: ./gradlew assembleRelease --no-daemon --console=plain
+        run: ./gradlew assembleRelease -PallowCiUnsignedRelease=true --no-daemon --console=plain
 
       - name: Upload Lint report
         if: always()

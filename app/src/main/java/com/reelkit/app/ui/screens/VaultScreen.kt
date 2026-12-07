@@ -85,6 +85,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
@@ -118,6 +119,21 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Base64
 import kotlin.coroutines.resume
+
+internal fun wipeVaultStorageAndCaches(filesDir: File, cacheDir: File) {
+    runCatching { File(filesDir, "vault").deleteRecursively() }
+    runCatching { File(cacheDir, "vault_play").deleteRecursively() }
+    runCatching { File(cacheDir, "vault_intake").deleteRecursively() }
+    runCatching { File(cacheDir, "vault_restore").deleteRecursively() }
+    runCatching { File(cacheDir, "restore").deleteRecursively() }
+    runCatching {
+        cacheDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith("vault_source_") || file.name.startsWith("vault_lib_")) {
+                file.deleteRecursively()
+            }
+        }
+    }
+}
 
 private enum class VaultAuthStage {
     PIN_ENTRY,
@@ -369,7 +385,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                 opened = null
                 scope.launch(Dispatchers.IO) { File(context.cacheDir, "vault_play").deleteRecursively() }
             },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
+            properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn),
         ) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -409,7 +425,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else if (prefs.vaultCorrupted) {
+            } else if (prefs.vaultCorrupted || (prefs.vaultPinHash == null && media.isNotEmpty())) {
                 Column(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.Center,
@@ -798,6 +814,12 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
+                                        TextButton(
+                                            onClick = { showResetConfirm = true },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Text(stringResource(R.string.vault_reset))
+                                        }
                                     }
                                 }
                                 val bioManager = remember(context) { BiometricManager.from(context) }
@@ -968,7 +990,7 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
                                                             fallbackBase = "restore_${item.id}",
                                                             fallbackExt = fallbackExt,
                                                         )
-                                                        val temp = File(context.cacheDir, "restore/$decryptedName").also { it.parentFile?.mkdirs() }
+                                                        val temp = File(context.cacheDir, "vault_restore/$decryptedName").also { it.parentFile?.mkdirs() }
                                                         try {
                                                             VaultCrypto.decrypt(encrypted, temp, context, expectedPlainSize = expectedSize)
                                                             val kind = when (item.mediaType) {
@@ -1022,9 +1044,10 @@ fun VaultScreen(container: AppContainer, initialUri: Uri? = null) {
             confirmButton = {
                 TextButton(onClick = {
                     showResetConfirm = false
+                    opened = null
                     scope.launch {
                         withContext(Dispatchers.IO) {
-                            File(context.filesDir, "vault").deleteRecursively()
+                            wipeVaultStorageAndCaches(context.filesDir, context.cacheDir)
                             VaultCrypto.deleteAuthKey()
                         }
                         container.database.mediaDao().deleteVaultItems()

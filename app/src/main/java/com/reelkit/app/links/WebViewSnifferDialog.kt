@@ -57,6 +57,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun hasRescuableSnifferCandidate(candidates: List<SnifferCandidatePicker.MediaCandidate>): Boolean =
+    SnifferCandidatePicker.pickBestCandidate(candidates) != null
+
 internal fun detachAndDestroyDeadWebView(view: WebView?) {
     if (view == null) return
     runCatching { (view.parent as? ViewGroup)?.removeView(view) }
@@ -285,13 +288,11 @@ fun WebViewSnifferDialog(
     }
 
     fun commitBestCandidate() {
+        val best = synchronized(candidates) { SnifferCandidatePicker.pickBestCandidate(candidates.toList()) } ?: return
         if (!captured.compareAndSet(false, true)) return
-        val best = synchronized(candidates) { SnifferCandidatePicker.pickBestCandidate(candidates.toList()) }
-        if (best != null) {
-            val pageRef = best.referer ?: url
-            val cookies = mergeCookies(best.url, pageRef, url)
-            onCaptured(CapturedMedia(best.url, pageRef, cookies, PublicLinkExtractor.MOBILE_UA, best.mediaKind))
-        }
+        val pageRef = best.referer ?: url
+        val cookies = mergeCookies(best.url, pageRef, url)
+        onCaptured(CapturedMedia(best.url, pageRef, cookies, PublicLinkExtractor.MOBILE_UA, best.mediaKind))
     }
 
     fun addCandidate(
@@ -442,13 +443,19 @@ fun WebViewSnifferDialog(
                                     settings.userAgentString = PublicLinkExtractor.MOBILE_UA
                                     webViewClient = object : WebViewClient() {
                                         override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                                            val canRescue = !captured.get() && synchronized(candidates) {
+                                                hasRescuableSnifferCandidate(candidates.toList())
+                                            }
                                             mainHandler.removeCallbacksAndMessages(null)
                                             webViewDestroyed.set(true)
                                             webViewHolder[0] = null
                                             detachAndDestroyDeadWebView(view)
                                             mainHandler.post {
-                                                rendererFailed = true
-                                                blockedError = context.getString(R.string.webview_unavailable)
+                                                if (canRescue) commitBestCandidate()
+                                                if (!captured.get()) {
+                                                    rendererFailed = true
+                                                    blockedError = context.getString(R.string.webview_unavailable)
+                                                }
                                             }
                                             return true
                                         }

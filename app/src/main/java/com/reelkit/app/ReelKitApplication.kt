@@ -13,6 +13,8 @@ class ReelKitApplication : Application() {
         private set
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    internal fun containerOrNull(): AppContainer? = if (::container.isInitialized) container else null
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)

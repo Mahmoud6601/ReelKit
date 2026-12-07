@@ -154,33 +154,40 @@ fun ReelKitApp(
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("video/") == true && uri != null -> {
                 val staged = stageSharedUri(context, intent, uri, 0)
-                sharedQueueIsImage = false
-                sharedQueueIsAudio = false
-                sharedQueue = listOf(staged)
-                chooserVisible = true
+                if (staged != null) {
+                    sharedQueueIsImage = false
+                    sharedQueueIsAudio = false
+                    sharedQueue = listOf(staged)
+                    chooserVisible = true
+                }
                 consumed = true
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("audio/") == true && uri != null -> {
                 val staged = stageSharedUri(context, intent, uri, 0)
-                sharedQueueIsImage = false
-                sharedQueueIsAudio = true
-                sharedQueue = listOf(staged)
-                chooserVisible = true
+                if (staged != null) {
+                    sharedQueueIsImage = false
+                    sharedQueueIsAudio = true
+                    sharedQueue = listOf(staged)
+                    chooserVisible = true
+                }
                 consumed = true
             }
             intent.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true && uri != null -> {
-                sharedQueue = listOf(stageSharedUri(context, intent, uri, 0))
-                sharedQueueIsImage = true
-                sharedQueueIsAudio = false
-                chooserVisible = true
+                val staged = stageSharedUri(context, intent, uri, 0)
+                if (staged != null) {
+                    sharedQueue = listOf(staged)
+                    sharedQueueIsImage = true
+                    sharedQueueIsAudio = false
+                    chooserVisible = true
+                }
                 consumed = true
             }
             intent.action == Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 else @Suppress("DEPRECATION") intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
                 val list = uris.orEmpty()
-                if (list.isNotEmpty()) {
-                    val staged = list.mapIndexed { idx, itemUri -> stageSharedUri(context, intent, itemUri, idx) }
+                val staged = list.mapIndexedNotNull { idx, itemUri -> stageSharedUri(context, intent, itemUri, idx) }
+                if (staged.isNotEmpty()) {
                     sharedQueueIsAudio = intent.type?.startsWith("audio/") == true
                     sharedQueueIsImage = intent.type?.startsWith("image/") == true || (!sharedQueueIsAudio && staged.all { File(Uri.parse(it).path.orEmpty()).extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif") })
                     if (sharedQueueIsAudio && staged.size >= 2) {
@@ -192,8 +199,8 @@ fun ReelKitApp(
                         sharedQueue = staged
                         chooserVisible = true
                     }
-                    consumed = true
                 }
+                consumed = true
             }
         }
         if (consumed) onSharedIntentHandled()
@@ -383,24 +390,21 @@ fun ReelKitApp(
     }
 }
 
-private suspend fun stageSharedUri(
+internal suspend fun stageSharedUri(
     context: android.content.Context,
     intent: Intent,
     uri: Uri,
     index: Int,
-): String {
-    if ((intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
-        val persisted = runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            true
-        }.getOrDefault(false)
-        if (persisted) return uri.toString()
+): String? {
+    if (uri.scheme.equals("file", ignoreCase = true)) {
+        return uri.toString().takeIf {
+            uri.path?.let(::File)?.let { file -> file.isFile && file.canRead() } == true
+        }
     }
-    if (!uri.scheme.equals("content", ignoreCase = true)) {
-        return uri.toString()
-    }
+    if (!uri.scheme.equals("content", ignoreCase = true)) return null
     return withContext(Dispatchers.IO) {
-        runCatching {
+        var dest: File? = null
+        try {
             val mime = context.contentResolver.getType(uri)?.takeIf { it.isNotBlank() } ?: intent.type.orEmpty()
             val pathExt = uri.path.orEmpty().substringAfterLast('.', "").lowercase()
             val ext = when {
@@ -410,18 +414,35 @@ private suspend fun stageSharedUri(
                 else -> "mp4"
             }
             val intakeDir = File(context.cacheDir, "shared_intake").apply { mkdirs() }
-            val dest = File(intakeDir, "shared_${System.currentTimeMillis()}_$index.$ext")
-            val assetSize = runCatching {
-                context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-            }.getOrNull() ?: -1L
-            if (assetSize > 0L && intakeDir.usableSpace < assetSize + 16L * 1024 * 1024) {
-                return@runCatching uri.toString()
-            }
+            val target = File(intakeDir, "shared_${System.currentTimeMillis()}_${index}_${java.util.UUID.randomUUID()}.$ext")
+            dest = target
+            val assetSize = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+            val reserveBytes = 16L * 1024 * 1024
+            val availableBytes = intakeDir.usableSpace - reserveBytes
+            if (availableBytes < 0L || (assetSize > 0L && assetSize > availableBytes)) return@withContext null
             context.contentResolver.openInputStream(uri)?.use { src ->
-                dest.outputStream().use { dst -> src.copyTo(dst) }
-            } ?: return@runCatching uri.toString()
-            Uri.fromFile(dest).toString()
-        }.getOrDefault(uri.toString())
+                target.outputStream().use { dst ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var copied = 0L
+                    while (true) {
+                        val count = src.read(buffer)
+                        if (count < 0) break
+                        if (count.toLong() > availableBytes - copied || intakeDir.usableSpace < count + reserveBytes) {
+                            throw java.io.IOException("Insufficient shared intake space")
+                        }
+                        dst.write(buffer, 0, count)
+                        copied += count
+                    }
+                }
+            } ?: return@withContext null
+            Uri.fromFile(target).toString()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            dest?.delete()
+            throw e
+        } catch (_: Exception) {
+            dest?.delete()
+            null
+        }
     }
 }
 

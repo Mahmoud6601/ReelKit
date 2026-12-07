@@ -10,6 +10,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -18,6 +19,41 @@ import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 
 data class DownloadProgress(val bytesRead: Long, val totalBytes: Long, val percent: Int?)
+
+internal data class CookieOriginTag(
+    val originalHost: String,
+    val originalIsHttps: Boolean = true,
+)
+
+internal fun shouldForwardCookieOnRedirect(originalHost: String?, redirectHost: String?): Boolean {
+    val orig = originalHost?.trim()?.trim('.')?.lowercase(java.util.Locale.ROOT).orEmpty()
+    val redir = redirectHost?.trim()?.trim('.')?.lowercase(java.util.Locale.ROOT).orEmpty()
+    if (orig.isEmpty() || redir.isEmpty()) return false
+    if (orig == redir) return true
+    val origUrl = "https://$orig/".toHttpUrlOrNull()
+    val redirUrl = "https://$redir/".toHttpUrlOrNull()
+    val origRoot = origUrl?.topPrivateDomain() ?: orig
+    val redirRoot = redirUrl?.topPrivateDomain() ?: redir
+    if (origRoot == redirRoot && origUrl?.topPrivateDomain() != null) return true
+    val metaHosts = setOf("instagram.com", "cdninstagram.com", "fbcdn.net")
+    return (origRoot == "instagram.com" || origRoot == "cdninstagram.com") && redirRoot in metaHosts
+}
+
+internal object CookieRedirectGuardInterceptor : okhttp3.Interceptor {
+    override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+        val req = chain.request()
+        if (req.header("Cookie") != null) {
+            val origin = req.tag(CookieOriginTag::class.java)
+            val downgrade = origin?.originalIsHttps == true && !req.url.isHttps
+            val allowed = origin == null ||
+                (!downgrade && shouldForwardCookieOnRedirect(origin.originalHost, req.url.host))
+            if (!allowed) {
+                return chain.proceed(req.newBuilder().removeHeader("Cookie").build())
+            }
+        }
+        return chain.proceed(req)
+    }
+}
 
 object MediaMagicValidator {
     fun isRecognizableMedia(header: ByteArray, contentType: String?): Boolean {
@@ -101,6 +137,7 @@ class StreamingDownloader {
         .readTimeout(30, TimeUnit.SECONDS)
         .dns(ValidatedPublicDns)
         .addNetworkInterceptor(YouTubeRedirectGuardInterceptor)
+        .addNetworkInterceptor(CookieRedirectGuardInterceptor)
         .build()
 
     fun download(
@@ -123,6 +160,9 @@ class StreamingDownloader {
                 .url(url)
                 .header("User-Agent", userAgent ?: PublicLinkExtractor.MOBILE_UA)
                 .header("Accept", "*/*")
+            url.toHttpUrlOrNull()?.let { originalHttpUrl ->
+                requestBuilder.tag(CookieOriginTag::class.java, CookieOriginTag(originalHttpUrl.host, originalHttpUrl.isHttps))
+            }
             if (!referer.isNullOrBlank()) requestBuilder.header("Referer", referer)
             if (!cookies.isNullOrBlank()) requestBuilder.header("Cookie", cookies)
             val request = requestBuilder.build()
