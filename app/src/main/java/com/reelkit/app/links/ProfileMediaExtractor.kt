@@ -2,12 +2,17 @@ package com.reelkit.app.links
 
 import android.annotation.SuppressLint
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.Column
@@ -21,6 +26,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +58,7 @@ import java.io.ByteArrayInputStream
 import java.net.URI
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class ProfileSection { AVATAR, STORIES, HIGHLIGHTS, POSTS }
 
@@ -733,6 +746,12 @@ fun InstagramLoginDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    var webViewEpoch by remember { mutableIntStateOf(0) }
+    var webViewError by remember { mutableStateOf<String?>(null) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    DisposableEffect(Unit) {
+        onDispose { mainHandler.removeCallbacksAndMessages(null) }
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -747,54 +766,104 @@ fun InstagramLoginDialog(
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) { Text(stringResource(R.string.close)) }
                 }
-                AndroidView(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    factory = {
-                        WebView(context).apply {
-                            val cm = CookieManager.getInstance()
-                            cm.setAcceptCookie(true)
-                            cm.setAcceptThirdPartyCookies(this, true)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            settings.userAgentString = PublicLinkExtractor.MOBILE_UA
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    val next = request?.url?.toString().orEmpty()
-                                    val check = PlatformPolicyGuard.check(next)
-                                    val host = runCatching { URI(next).host }.getOrNull()
-                                    return !(check is LinkCheckResult.Allowed && ProfileMediaExtractor.isAllowedInstagramAuthHost(host))
-                                }
-
-                                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                                    val next = request?.url?.toString().orEmpty()
-                                    val scheme = next.substringBefore(':').lowercase(Locale.ROOT)
-                                    if (scheme == "data" || scheme == "blob") return null
-                                    val status = PlatformPolicyGuard.check(next)
-                                    val host = runCatching { URI(next).host }.getOrNull()
-                                    if (status !is LinkCheckResult.Allowed || !ProfileMediaExtractor.isAllowedInstagramAuthHost(host)) {
-                                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                                    }
-                                    return super.shouldInterceptRequest(view, request)
-                                }
-
-                                override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                    val cookies = ProfileMediaExtractor.readLocalInstagramCookies()
-                                    if (!cookies.isNullOrBlank()) {
-                                        onLoggedIn(cookies)
-                                    }
-                                }
-                            }
-                            loadUrl("https://www.instagram.com/accounts/login/")
+                webViewError?.let { error ->
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                text = error,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            TextButton(
+                                onClick = {
+                                    webViewError = null
+                                    webViewEpoch++
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(stringResource(R.string.retry)) }
                         }
-                    },
-                    onRelease = { webView ->
-                        webView.stopLoading()
-                        webView.destroy()
-                    },
-                )
+                    }
+                }
+                key(webViewEpoch) {
+                    val webViewDestroyed = remember(webViewEpoch) { AtomicBoolean(false) }
+                    val webViewHolder = remember(webViewEpoch) { arrayOfNulls<WebView>(1) }
+                    AndroidView(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        factory = { ctx ->
+                            val container = FrameLayout(ctx)
+                            var created: WebView? = null
+                            runCatching {
+                                val wv = WebView(ctx).also { created = it }
+                                wv.apply {
+                                    val cm = CookieManager.getInstance()
+                                    cm.setAcceptCookie(true)
+                                    cm.setAcceptThirdPartyCookies(this, true)
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    settings.userAgentString = PublicLinkExtractor.MOBILE_UA
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                                            webViewDestroyed.set(true)
+                                            webViewHolder[0] = null
+                                            detachAndDestroyDeadWebView(view)
+                                            mainHandler.post { webViewError = context.getString(R.string.webview_unavailable) }
+                                            return true
+                                        }
+
+                                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                            val next = request?.url?.toString().orEmpty()
+                                            val check = PlatformPolicyGuard.check(next)
+                                            val host = runCatching { URI(next).host }.getOrNull()
+                                            return !(check is LinkCheckResult.Allowed && ProfileMediaExtractor.isAllowedInstagramAuthHost(host))
+                                        }
+
+                                        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                                            val next = request?.url?.toString().orEmpty()
+                                            val scheme = next.substringBefore(':').lowercase(Locale.ROOT)
+                                            if (scheme == "data" || scheme == "blob") return null
+                                            val status = PlatformPolicyGuard.check(next)
+                                            val host = runCatching { URI(next).host }.getOrNull()
+                                            if (status !is LinkCheckResult.Allowed || !ProfileMediaExtractor.isAllowedInstagramAuthHost(host)) {
+                                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                            }
+                                            return super.shouldInterceptRequest(view, request)
+                                        }
+
+                                        override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                                            val cookies = ProfileMediaExtractor.readLocalInstagramCookies()
+                                            if (!cookies.isNullOrBlank()) {
+                                                onLoggedIn(cookies)
+                                            }
+                                        }
+                                    }
+                                }
+                                container.addView(
+                                    wv,
+                                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                                )
+                                webViewHolder[0] = wv
+                                wv.loadUrl("https://www.instagram.com/accounts/login/")
+                            }.onFailure {
+                                webViewDestroyed.set(true)
+                                webViewHolder[0] = null
+                                detachAndDestroyDeadWebView(created)
+                                webViewError = context.getString(R.string.webview_unavailable)
+                            }
+                            container
+                        },
+                        onRelease = { container ->
+                            val webView = webViewHolder[0]
+                            webViewHolder[0] = null
+                            if (webView != null && webViewDestroyed.compareAndSet(false, true)) {
+                                detachAndDestroyDeadWebView(webView)
+                            }
+                            runCatching { container.removeAllViews() }
+                        },
+                    )
+                }
             }
         }
     }

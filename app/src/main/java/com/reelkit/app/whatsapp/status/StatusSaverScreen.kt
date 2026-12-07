@@ -1,8 +1,10 @@
 package com.reelkit.app.whatsapp.status
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -73,7 +75,9 @@ import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
 import com.reelkit.app.media.SavedMediaKind
+import com.reelkit.app.media.hasLegacyReadStoragePermission
 import com.reelkit.app.media.rememberMediaSavePermissionGate
+import com.reelkit.app.media.requiresLegacyStatusReadPermission
 import com.reelkit.app.ui.components.EmptyStateCard
 import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.ReelKitTopBar
@@ -96,6 +100,8 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
         scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
     }
     var source by remember { mutableStateOf(StatusSource.WHATSAPP) }
+    var hasTree by remember(source) { mutableStateOf(false) }
+    var legacyReadPromptDenied by remember(source) { mutableStateOf(false) }
     var videoTab by remember { mutableStateOf(false) }
     var listing by remember { mutableStateOf<StatusListing>(StatusListing.PermissionRequired) }
     var loading by remember { mutableStateOf(false) }
@@ -107,6 +113,7 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
     suspend fun reload() {
         loading = true
         listing = withContext(Dispatchers.IO) { repository.list(source) }
+        hasTree = withContext(Dispatchers.IO) { repository.hasSavedTree(source) }
         loading = false
     }
 
@@ -117,6 +124,15 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                     .onFailure { error = it.message }
                 reload()
             }
+        }
+    }
+
+    val readPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            scope.launch { reload() }
+        } else {
+            legacyReadPromptDenied = true
+            picker.launch(repository.pickerIntent(source))
         }
     }
 
@@ -225,7 +241,19 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                             Spacer(Modifier.height(16.dp))
                             StudioPrimaryButton(
                                 text = stringResource(R.string.grant_folder_access),
-                                onClick = { picker.launch(repository.pickerIntent(source)) },
+                                onClick = {
+                                    if (!legacyReadPromptDenied && requiresLegacyStatusReadPermission(
+                                            sdkInt = Build.VERSION.SDK_INT,
+                                            isCustomSource = source == StatusSource.CUSTOM,
+                                            hasSavedTree = hasTree,
+                                            hasReadPermission = hasLegacyReadStoragePermission(context),
+                                        )
+                                    ) {
+                                        readPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                                    } else {
+                                        picker.launch(repository.pickerIntent(source))
+                                    }
+                                },
                             )
                         }
                     }

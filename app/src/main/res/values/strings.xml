@@ -358,4 +358,5 @@
     <string name="delete_pack">Delete pack</string>
     <string name="add_pack_whatsapp_business">Add to WA Business</string>
     <string name="open_privacy_policy">Open privacy policy</string>
+    <string name="webview_unavailable">System WebView crashed or is unavailable right now. Tap Retry or update Android System WebView.</string>
 </resources>

@@ -13,6 +13,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 
+internal fun requiresLegacyStatusReadPermission(
+    sdkInt: Int,
+    isCustomSource: Boolean,
+    hasSavedTree: Boolean,
+    hasReadPermission: Boolean,
+): Boolean = sdkInt in 26..28 && !isCustomSource && !hasSavedTree && !hasReadPermission
+
+fun hasLegacyReadStoragePermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT >= 29 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+
 fun hasLegacyWriteStoragePermission(context: Context): Boolean =
     Build.VERSION.SDK_INT >= 29 ||
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED

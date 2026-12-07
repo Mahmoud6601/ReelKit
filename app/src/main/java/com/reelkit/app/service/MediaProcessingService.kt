@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.reelkit.app.MainActivity
@@ -27,10 +28,23 @@ internal fun resolveForegroundServiceType(sdkInt: Int): Int = when {
     else -> 0
 }
 
+internal fun tryPromoteServiceToForeground(
+    sdkInt: Int,
+    typeResolver: (Int) -> Int = ::resolveForegroundServiceType,
+    startWithType: (Int) -> Unit,
+    startLegacy: () -> Unit,
+): Boolean = try {
+    if (sdkInt >= 29) startWithType(typeResolver(sdkInt)) else startLegacy()
+    true
+} catch (_: Throwable) {
+    false
+}
+
 class MediaProcessingService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var title = "ReelKit"
     private var foregroundStarted = false
+    private var stoppingSafely = false
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
 
     override fun onCreate() {
@@ -64,18 +78,34 @@ class MediaProcessingService : Service() {
                 }
             }
             ACTION_STOP -> stopSafely(startId)
+            else -> {
+                val current = (application as com.reelkit.app.ReelKitApplication).container.processingJobs.state.value
+                if (current is ProcessingJobState.Running) {
+                    title = current.title
+                    show(current.progressFloat, current.stepLabel)
+                } else {
+                    stopSafely(startId)
+                }
+            }
         }
         return START_NOT_STICKY
     }
 
     private fun stopSafely(startId: Int? = null) {
-        if (!foregroundStarted) {
-            // Ensure startForegroundService callers never trigger ForegroundServiceDidNotStartInTimeException.
-            runCatching { show(1f, getString(R.string.processing_done)) }
+        if (stoppingSafely) return
+        stoppingSafely = true
+        try {
+            if (!foregroundStarted) {
+                // Ensure startForegroundService callers never trigger ForegroundServiceDidNotStartInTimeException.
+                runCatching { show(1f, getString(R.string.processing_done)) }
+            }
+            runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+            runCatching { manager.cancel(NOTIFICATION_ID) }
+            foregroundStarted = false
+            if (startId != null) stopSelf(startId) else stopSelf()
+        } finally {
+            stoppingSafely = false
         }
-        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-        foregroundStarted = false
-        if (startId != null) stopSelf(startId) else stopSelf()
     }
 
     private fun show(progress: Float, step: String) {
@@ -101,13 +131,27 @@ class MediaProcessingService : Service() {
             .setProgress(100, (progress * 100).toInt(), progress <= 0f)
             .addAction(0, getString(R.string.cancel), cancel)
             .build()
-        val type = resolveForegroundServiceType(Build.VERSION.SDK_INT)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, type)
+        val promoted = tryPromoteServiceToForeground(
+            sdkInt = Build.VERSION.SDK_INT,
+            startWithType = { type ->
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIFICATION_ID, notification, type)
+                }
+            },
+            startLegacy = {
+                startForeground(NOTIFICATION_ID, notification)
+            },
+        )
+        if (promoted) {
+            foregroundStarted = true
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            Log.w("MediaProcessingService", "Foreground promotion rejected; continuing job in-process")
+            foregroundStarted = false
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
+            if (!stoppingSafely) {
+                runCatching { stopSelf() }
+            }
         }
-        foregroundStarted = true
     }
 
     override fun onTimeout(startId: Int) { handleTimeout(startId) }
@@ -126,6 +170,7 @@ class MediaProcessingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        runCatching { manager.cancel(NOTIFICATION_ID) }
         serviceScope.cancel()
         super.onDestroy()
     }

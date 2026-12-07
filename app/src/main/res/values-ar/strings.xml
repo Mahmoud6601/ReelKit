@@ -366,4 +366,5 @@
     <string name="delete_pack">حذف الحزمة</string>
     <string name="add_pack_whatsapp_business">إضافة إلى واتساب للأعمال</string>
     <string name="open_privacy_policy">فتح سياسة الخصوصية</string>
+    <string name="webview_unavailable">تعطّل مكوّن WebView في النظام أو أنه غير متاح حالياً. اضغط إعادة المحاولة أو حدّث Android System WebView.</string>
 </resources>

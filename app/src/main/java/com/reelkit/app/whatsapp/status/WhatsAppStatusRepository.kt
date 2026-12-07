@@ -20,6 +20,28 @@ sealed interface StatusListing {
 
 enum class StatusSource { WHATSAPP, BUSINESS, CUSTOM }
 
+private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
+private val VIDEO_EXTENSIONS = setOf("mp4", "3gp", "mkv", "webm")
+
+internal fun listLegacyStatusDirectories(candidateDirs: List<File>): StatusListing {
+    var foundReadableStatusDir = false
+    for (directory in candidateDirs) {
+        if (!directory.isDirectory) continue
+        val rawFiles = directory.listFiles() ?: continue
+        foundReadableStatusDir = true
+        val images = mutableListOf<Uri>()
+        val videos = mutableListOf<Uri>()
+        rawFiles.filter { it.isFile && !it.name.equals(".nomedia", ignoreCase = true) }.forEach { file ->
+            when (file.extension.lowercase()) {
+                in IMAGE_EXTENSIONS -> images += Uri.fromFile(file)
+                in VIDEO_EXTENSIONS -> videos += Uri.fromFile(file)
+            }
+        }
+        if (images.isNotEmpty() || videos.isNotEmpty()) return StatusListing.Ready(images, videos)
+    }
+    return if (foundReadableStatusDir) StatusListing.Empty else StatusListing.PermissionRequired
+}
+
 class WhatsAppStatusRepository(private val context: Context, private val prefs: UserPreferencesRepository) {
     fun pickerIntent(source: StatusSource): Intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
         val initial = when (source) {
@@ -41,6 +63,16 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
             StatusSource.BUSINESS -> prefs.setWhatsAppBusinessTree(uri.toString())
             StatusSource.CUSTOM -> prefs.setCustomStatusTree(uri.toString())
         }
+    }
+
+    suspend fun hasSavedTree(source: StatusSource): Boolean {
+        val preferences = prefs.preferences.first()
+        val saved = when (source) {
+            StatusSource.WHATSAPP -> preferences.whatsappTreeUri
+            StatusSource.BUSINESS -> preferences.whatsappBusinessTreeUri
+            StatusSource.CUSTOM -> preferences.customStatusTreeUri
+        }
+        return !saved.isNullOrBlank()
     }
 
     suspend fun list(source: StatusSource): StatusListing {
@@ -95,20 +127,7 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
             }
             @Suppress("DEPRECATION")
             val extRoot = Environment.getExternalStorageDirectory()
-            for (path in candidates) {
-                val directory = File(extRoot, path)
-                val files = directory.listFiles()?.filter { it.isFile && it.name != ".nomedia" } ?: continue
-                val images = mutableListOf<Uri>()
-                val videos = mutableListOf<Uri>()
-                files.forEach { file ->
-                    val ext = file.extension.lowercase()
-                    when {
-                        ext in IMAGE_EXTENSIONS -> images += Uri.fromFile(file)
-                        ext in VIDEO_EXTENSIONS -> videos += Uri.fromFile(file)
-                    }
-                }
-                if (images.isNotEmpty() || videos.isNotEmpty()) return StatusListing.Ready(images, videos)
-            }
+            return listLegacyStatusDirectories(candidates.map { File(extRoot, it) })
         }
         return StatusListing.PermissionRequired
     }
@@ -119,11 +138,6 @@ class WhatsAppStatusRepository(private val context: Context, private val prefs: 
     private fun resolveStatusRoot(treeRoot: DocumentFile): DocumentFile {
         if (treeRoot.name.equals(".Statuses", ignoreCase = true)) return treeRoot
         return resolveNestedStatusRoot(treeRoot) { dir, name -> findNestedChildCaseInsensitive(dir, name) }
-    }
-
-    private companion object {
-        val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
-        val VIDEO_EXTENSIONS = setOf("mp4", "3gp", "mkv", "webm")
     }
 }
 

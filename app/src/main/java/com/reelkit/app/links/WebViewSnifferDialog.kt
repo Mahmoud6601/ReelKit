@@ -3,12 +3,15 @@ package com.reelkit.app.links
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.Column
@@ -23,6 +26,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -51,6 +56,14 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal fun detachAndDestroyDeadWebView(view: WebView?) {
+    if (view == null) return
+    runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+    runCatching { view.stopLoading() }
+    runCatching { view.webViewClient = WebViewClient() }
+    runCatching { view.destroy() }
+}
 
 internal fun buildInstagramRestoredCookieStrings(rawCookieHeader: String): List<String> =
     rawCookieHeader.split(';').map { it.trim() }.filter { it.isNotEmpty() && it.indexOf('=') > 0 }.map { pair ->
@@ -242,6 +255,8 @@ fun WebViewSnifferDialog(
     val dnsCache = remember(url) { ConcurrentHashMap<String, Pair<Boolean, Long>>() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var windowScheduled by remember(url) { mutableStateOf(false) }
+    var webViewEpoch by remember(url) { mutableIntStateOf(0) }
+    var rendererFailed by remember(url) { mutableStateOf(false) }
     var blockedError by remember(url) {
         mutableStateOf(
             when (PlatformPolicyGuard.check(url)) {
@@ -253,7 +268,7 @@ fun WebViewSnifferDialog(
     }
 
     fun mergeCookies(vararg urlsToRead: String): String? {
-        val cookieManager = CookieManager.getInstance()
+        val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull() ?: return null
         val pairs = LinkedHashMap<String, String>()
         urlsToRead.forEach { u ->
             runCatching { cookieManager.getCookie(u) }.getOrNull()?.split(';')?.forEach { part ->
@@ -331,161 +346,225 @@ fun WebViewSnifferDialog(
     }
 
     fun inspectDomForMedia(webView: WebView, pageUrl: String) {
-        webView.evaluateJavascript(DOM_MEDIA_EXTRACTOR_JS) { rawResult ->
-            if (rawResult.isNullOrBlank() || rawResult == "null") return@evaluateJavascript
-            val innerJson = runCatching {
-                (Json.parseToJsonElement(rawResult) as? JsonPrimitive)?.contentOrNull
-            }.getOrNull() ?: return@evaluateJavascript
-            val obj = runCatching { Json.parseToJsonElement(innerJson) as? JsonObject }.getOrNull() ?: return@evaluateJavascript
-            (obj["videos"] as? JsonArray)?.forEach { el ->
-                val found = (el as? JsonObject)?.get("url")?.let { (it as? JsonPrimitive)?.contentOrNull } ?: (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
-                val priority = ((el as? JsonObject)?.get("priority") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
-                addCandidate(found, "video/mp4", pageUrl, forceAccept = true, kind = ExtractedMediaKind.VIDEO, priority = priority)
-            }
-            val platform = (PlatformPolicyGuard.check(url) as? LinkCheckResult.Allowed)?.platform ?: LinkPlatform.DIRECT_MEDIA
-            if (!PublicLinkExtractor.isDefinitelyVideoUrl(url, platform)) (obj["images"] as? JsonArray)?.forEach { el ->
-                val found = (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
-                addCandidate(found, "image/jpeg", pageUrl, forceAccept = true, kind = ExtractedMediaKind.IMAGE)
+        runCatching {
+            webView.evaluateJavascript(DOM_MEDIA_EXTRACTOR_JS) { rawResult ->
+                if (rawResult.isNullOrBlank() || rawResult == "null") return@evaluateJavascript
+                val innerJson = runCatching {
+                    (Json.parseToJsonElement(rawResult) as? JsonPrimitive)?.contentOrNull
+                }.getOrNull() ?: return@evaluateJavascript
+                val obj = runCatching { Json.parseToJsonElement(innerJson) as? JsonObject }.getOrNull() ?: return@evaluateJavascript
+                (obj["videos"] as? JsonArray)?.forEach { el ->
+                    val found = (el as? JsonObject)?.get("url")?.let { (it as? JsonPrimitive)?.contentOrNull } ?: (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                    val priority = ((el as? JsonObject)?.get("priority") as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                    addCandidate(found, "video/mp4", pageUrl, forceAccept = true, kind = ExtractedMediaKind.VIDEO, priority = priority)
+                }
+                val platform = (PlatformPolicyGuard.check(url) as? LinkCheckResult.Allowed)?.platform ?: LinkPlatform.DIRECT_MEDIA
+                if (!PublicLinkExtractor.isDefinitelyVideoUrl(url, platform)) (obj["images"] as? JsonArray)?.forEach { el ->
+                    val found = (el as? JsonPrimitive)?.contentOrNull ?: return@forEach
+                    addCandidate(found, "image/jpeg", pageUrl, forceAccept = true, kind = ExtractedMediaKind.IMAGE)
+                }
             }
         }
     }
 
     DisposableEffect(url) {
-        onDispose { mainHandler.removeCallbacksAndMessages(null) }
+        onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
+            runCatching {
+                val manager = runCatching { CookieManager.getInstance() }.getOrNull() ?: return@runCatching
+                if (visitedNonInstagramHost.get() || !ProfileMediaExtractor.hasInstagramSession()) {
+                    val instagramCookies = if (ProfileMediaExtractor.hasInstagramSession()) {
+                        runCatching { manager.getCookie("https://www.instagram.com/") }.getOrNull()
+                    } else null
+                    runCatching { WebStorage.getInstance().deleteAllData() }
+                    runCatching {
+                        manager.removeAllCookies {
+                            instagramCookies?.let(::buildInstagramRestoredCookieStrings)?.forEach {
+                                runCatching { manager.setCookie("https://www.instagram.com/", it) }
+                            }
+                            runCatching { manager.flush() }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.webview_open_page), style = MaterialTheme.typography.titleLarge)
-                blockedError?.let { err ->
+                if (blockedError != null || rendererFailed) {
                     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = err,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(12.dp),
-                        )
+                        Column(Modifier.padding(12.dp)) {
+                            Text(
+                                text = blockedError ?: stringResource(R.string.webview_unavailable),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            if (rendererFailed) {
+                                TextButton(
+                                    onClick = {
+                                        mainHandler.removeCallbacksAndMessages(null)
+                                        synchronized(candidates) { candidates.clear() }
+                                        captured.set(false)
+                                        windowScheduled = false
+                                        rendererFailed = false
+                                        blockedError = null
+                                        webViewEpoch++
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text(stringResource(R.string.retry)) }
+                            }
+                        }
                     }
                 }
-                AndroidView(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    factory = {
-                        WebView(context).apply {
-                            val cookieManager = CookieManager.getInstance()
-                            cookieManager.setAcceptCookie(true)
-                            cookieManager.setAcceptThirdPartyCookies(this, true)
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.mediaPlaybackRequiresUserGesture = false
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            settings.userAgentString = PublicLinkExtractor.MOBILE_UA
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    val next = request?.url?.toString().orEmpty()
-                                    return when (PlatformPolicyGuard.check(next)) {
-                                        LinkCheckResult.BlockedYouTube -> {
-                                            post {
-                                                blockedError = context.getString(R.string.youtube_policy_message)
-                                                onBlockedYouTube()
+                key(webViewEpoch) {
+                    val webViewDestroyed = remember(url, webViewEpoch) { AtomicBoolean(false) }
+                    val webViewHolder = remember(url, webViewEpoch) { arrayOfNulls<WebView>(1) }
+                    AndroidView(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        factory = { ctx ->
+                            val container = FrameLayout(ctx)
+                            var created: WebView? = null
+                            runCatching {
+                                val wv = WebView(ctx).also { created = it }
+                                wv.apply {
+                                    val cookieManager = CookieManager.getInstance()
+                                    cookieManager.setAcceptCookie(true)
+                                    cookieManager.setAcceptThirdPartyCookies(this, true)
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.mediaPlaybackRequiresUserGesture = false
+                                    settings.allowFileAccess = false
+                                    settings.allowContentAccess = false
+                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                    settings.userAgentString = PublicLinkExtractor.MOBILE_UA
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                                            mainHandler.removeCallbacksAndMessages(null)
+                                            webViewDestroyed.set(true)
+                                            webViewHolder[0] = null
+                                            detachAndDestroyDeadWebView(view)
+                                            mainHandler.post {
+                                                rendererFailed = true
+                                                blockedError = context.getString(R.string.webview_unavailable)
                                             }
-                                            true
+                                            return true
                                         }
-                                        LinkCheckResult.Invalid -> {
-                                            post { blockedError = context.getString(R.string.webview_url_blocked) }
-                                            true
-                                        }
-                                        is LinkCheckResult.Allowed -> {
-                                            recordHost(next)
-                                            post { blockedError = null }
-                                            false
-                                        }
-                                    }
-                                }
 
-                                override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                    val page = finishedUrl ?: url
-                                    recordHost(page)
-                                    if (view != null && PlatformPolicyGuard.check(page) is LinkCheckResult.Allowed) {
-                                        inspectDomForMedia(view, page)
-                                        mainHandler.postDelayed({ inspectDomForMedia(view, page) }, 1_200L)
-                                    }
-                                }
+                                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                            val next = request?.url?.toString().orEmpty()
+                                            return when (PlatformPolicyGuard.check(next)) {
+                                                LinkCheckResult.BlockedYouTube -> {
+                                                    post {
+                                                        blockedError = context.getString(R.string.youtube_policy_message)
+                                                        onBlockedYouTube()
+                                                    }
+                                                    true
+                                                }
+                                                LinkCheckResult.Invalid -> {
+                                                    post { blockedError = context.getString(R.string.webview_url_blocked) }
+                                                    true
+                                                }
+                                                is LinkCheckResult.Allowed -> {
+                                                    recordHost(next)
+                                                    post { blockedError = null }
+                                                    false
+                                                }
+                                            }
+                                        }
 
-                                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                                    val candidate = request?.url?.toString().orEmpty()
-                                    val scheme = candidate.substringBefore(':').lowercase(Locale.ROOT)
-                                    // Preserve data:/blob: inline WebView subresources without passing them to URL downloader checks.
-                                    if (scheme == "data" || scheme == "blob") {
-                                        return null
-                                    }
-                                    val status = PlatformPolicyGuard.check(candidate)
-                                    if (status !is LinkCheckResult.Allowed) {
-                                        if (request?.isForMainFrame == true) {
-                                            post {
-                                                blockedError = context.getString(
-                                                    if (status is LinkCheckResult.BlockedYouTube) R.string.youtube_policy_message else R.string.webview_url_blocked,
-                                                )
+                                        override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                                            val page = finishedUrl ?: url
+                                            recordHost(page)
+                                            if (view != null && PlatformPolicyGuard.check(page) is LinkCheckResult.Allowed) {
+                                                inspectDomForMedia(view, page)
+                                                mainHandler.postDelayed({ inspectDomForMedia(view, page) }, 1_200L)
                                             }
                                         }
-                                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                                    }
-                                    recordHost(status.url)
-                                    val host = runCatching { URI(status.url).host }.getOrNull()
-                                    val nowMs = System.currentTimeMillis()
-                                    val dnsAllowed = if (host == null) {
-                                        false
-                                    } else {
-                                        val cached = if (request?.isForMainFrame == true) null else dnsCache[host]
-                                        if (cached != null && nowMs - cached.second < 60_000L) {
-                                            cached.first
-                                        } else {
-                                            runCatching { PlatformPolicyGuard.validateHostDns(host) }.isSuccess.also { ok ->
-                                                dnsCache[host] = ok to nowMs
+
+                                        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                                            val candidate = request?.url?.toString().orEmpty()
+                                            val scheme = candidate.substringBefore(':').lowercase(Locale.ROOT)
+                                            // Preserve data:/blob: inline WebView subresources without passing them to URL downloader checks.
+                                            if (scheme == "data" || scheme == "blob") {
+                                                return null
                                             }
+                                            val status = PlatformPolicyGuard.check(candidate)
+                                            if (status !is LinkCheckResult.Allowed) {
+                                                if (request?.isForMainFrame == true) {
+                                                    post {
+                                                        blockedError = context.getString(
+                                                            if (status is LinkCheckResult.BlockedYouTube) R.string.youtube_policy_message else R.string.webview_url_blocked,
+                                                        )
+                                                    }
+                                                }
+                                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                            }
+                                            recordHost(status.url)
+                                            val host = runCatching { URI(status.url).host }.getOrNull()
+                                            val nowMs = System.currentTimeMillis()
+                                            val dnsAllowed = if (host == null) {
+                                                false
+                                            } else {
+                                                val cached = if (request?.isForMainFrame == true) null else dnsCache[host]
+                                                if (cached != null && nowMs - cached.second < 60_000L) {
+                                                    cached.first
+                                                } else {
+                                                    runCatching { PlatformPolicyGuard.validateHostDns(host) }.isSuccess.also { ok ->
+                                                        dnsCache[host] = ok to nowMs
+                                                    }
+                                                }
+                                            }
+                                            if (!dnsAllowed) {
+                                                if (request?.isForMainFrame == true) {
+                                                    post { blockedError = context.getString(R.string.webview_url_blocked) }
+                                                }
+                                                return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                                            }
+                                            val accept = request?.requestHeaders?.get("Accept")
+                                            val referer = request?.requestHeaders?.get("Referer") ?: url
+                                            addCandidate(candidate, accept, referer, kind = ExtractedMediaKind.VIDEO)
+                                            if (SnifferCandidatePicker.isImageCandidate(candidate, accept)) {
+                                                addCandidate(candidate, accept, referer, kind = ExtractedMediaKind.IMAGE)
+                                            }
+                                            return super.shouldInterceptRequest(view, request)
                                         }
                                     }
-                                    if (!dnsAllowed) {
-                                        if (request?.isForMainFrame == true) {
-                                            post { blockedError = context.getString(R.string.webview_url_blocked) }
-                                        }
-                                        return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
-                                    }
-                                    val accept = request?.requestHeaders?.get("Accept")
-                                    val referer = request?.requestHeaders?.get("Referer") ?: url
-                                    addCandidate(candidate, accept, referer, kind = ExtractedMediaKind.VIDEO)
-                                    if (SnifferCandidatePicker.isImageCandidate(candidate, accept)) {
-                                        addCandidate(candidate, accept, referer, kind = ExtractedMediaKind.IMAGE)
-                                    }
-                                    return super.shouldInterceptRequest(view, request)
                                 }
-                            }
-                            if (PlatformPolicyGuard.check(url) is LinkCheckResult.Allowed) {
-                                loadUrl(url)
-                            }
-                        }
-                    },
-                    onRelease = { webView ->
-                        webView.stopLoading()
-                        webView.loadUrl("about:blank")
-                        webView.clearHistory()
-                        webView.clearCache(false)
-                        val manager = CookieManager.getInstance()
-                        if (visitedNonInstagramHost.get() || !ProfileMediaExtractor.hasInstagramSession()) {
-                            val instagramCookies = if (ProfileMediaExtractor.hasInstagramSession()) manager.getCookie("https://www.instagram.com/") else null
-                            WebStorage.getInstance().deleteAllData()
-                            manager.removeAllCookies {
-                                instagramCookies?.let(::buildInstagramRestoredCookieStrings)?.forEach {
-                                    manager.setCookie("https://www.instagram.com/", it)
+                                container.addView(
+                                    wv,
+                                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                                )
+                                webViewHolder[0] = wv
+                                if (PlatformPolicyGuard.check(url) is LinkCheckResult.Allowed) {
+                                    wv.loadUrl(url)
                                 }
-                                manager.flush()
+                            }.onFailure {
+                                webViewDestroyed.set(true)
+                                webViewHolder[0] = null
+                                detachAndDestroyDeadWebView(created)
+                                rendererFailed = true
+                                blockedError = context.getString(R.string.webview_unavailable)
                             }
-                        }
-                        webView.destroy()
-                    },
-                )
+                            container
+                        },
+                        onRelease = { container ->
+                            val webView = webViewHolder[0]
+                            webViewHolder[0] = null
+                            if (webView != null && webViewDestroyed.compareAndSet(false, true)) {
+                                runCatching { webView.stopLoading() }
+                                runCatching { webView.loadUrl("about:blank") }
+                                runCatching { webView.clearHistory() }
+                                runCatching { webView.clearCache(false) }
+                                runCatching { webView.webViewClient = WebViewClient() }
+                                runCatching { webView.destroy() }
+                            }
+                            runCatching { container.removeAllViews() }
+                        },
+                    )
+                }
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier.heightIn(min = 48.dp),
