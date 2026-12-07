@@ -111,7 +111,7 @@ fun FixedHeightAdBannerSlot(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(60.dp),
+            .heightIn(min = 60.dp),
         contentAlignment = Alignment.Center,
     ) {
         AdBannerSlot()

@@ -11,6 +11,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.BorderStroke
@@ -147,57 +148,42 @@ internal fun readRawDurationMs(normalizedFile: File): Long {
     }.getOrNull()?.takeIf { it > 0L } ?: 600_000L
 }
 
-@Composable
-fun LinkSaverScreen(
-    container: AppContainer,
-    initialUrl: String? = null,
-    onBack: () -> Unit = {},
-    onOpenTool: (String, Uri) -> Unit = { _, _ -> },
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-    var url by remember { mutableStateOf(initialUrl.orEmpty()) }
-    var output by remember { mutableStateOf<File?>(null) }
-    var outputQualityLabel by remember { mutableStateOf<String?>(null) }
-    var progress by remember { mutableStateOf<DownloadProgress?>(null) }
-    var batchProgress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var batchOutputs by remember { mutableStateOf<List<File>>(emptyList()) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                output = output?.takeIf { it.isFile }
-                batchOutputs = batchOutputs.filter { it.isFile }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    var batchSavedToLibrary by remember(batchOutputs) { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var blocked by remember { mutableStateOf(false) }
-    var fallbackUrl by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var collectionDialog by remember { mutableStateOf(false) }
-    var job by remember { mutableStateOf<Job?>(null) }
+internal class InitialUrlConsumer {
+    private val handled = mutableSetOf<String>()
 
-    var profileTarget by remember { mutableStateOf<ProfileLinkTarget?>(null) }
-    var profileBundle by remember { mutableStateOf<ProfileBundle?>(null) }
-    var selectedSection by remember { mutableStateOf(ProfileSection.AVATAR) }
-    var selectedHighlight by remember { mutableStateOf<HighlightTrayItem?>(null) }
-    var activeHighlightItems by remember { mutableStateOf<List<SelectableMediaItem>>(emptyList()) }
-    var highlightLoading by remember { mutableStateOf(false) }
-    var multiItems by remember { mutableStateOf<List<SelectableMediaItem>>(emptyList()) }
-    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var showInstagramLogin by remember { mutableStateOf(false) }
-
-    val prefs by container.preferences.preferences.collectAsStateWithLifecycle(initialValue = null as UserPreferences?)
-    val accepted = prefs?.disclaimerAccepted
-    val collections by container.database.collectionDao().observeAll().collectAsStateWithLifecycle(emptyList())
-    val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
-        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
+    fun consumeInitialUrlIfNeeded(initialUrl: String?, consume: (String) -> Unit): Boolean {
+        if (initialUrl.isNullOrBlank() || !handled.add(initialUrl)) return false
+        consume(initialUrl)
+        return true
     }
+}
+
+class LinkSaverViewModel(context: android.content.Context) : androidx.lifecycle.ViewModel() {
+    private val context = context.applicationContext
+    internal val initialUrlConsumer = InitialUrlConsumer()
+    var url by mutableStateOf("")
+    var output by mutableStateOf<File?>(null)
+    var outputQualityLabel by mutableStateOf<String?>(null)
+    var progress by mutableStateOf<DownloadProgress?>(null)
+    var batchProgress by mutableStateOf<Pair<Int, Int>?>(null)
+    var batchOutputs by mutableStateOf<List<File>>(emptyList())
+    var batchSavedToLibrary by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var blocked by mutableStateOf(false)
+    var fallbackUrl by mutableStateOf<String?>(null)
+    var busy by mutableStateOf(false)
+    var collectionDialog by mutableStateOf(false)
+    var job by mutableStateOf<Job?>(null)
+
+    var profileTarget by mutableStateOf<ProfileLinkTarget?>(null)
+    var profileBundle by mutableStateOf<ProfileBundle?>(null)
+    var selectedSection by mutableStateOf(ProfileSection.AVATAR)
+    var selectedHighlight by mutableStateOf<HighlightTrayItem?>(null)
+    var activeHighlightItems by mutableStateOf<List<SelectableMediaItem>>(emptyList())
+    var highlightLoading by mutableStateOf(false)
+    var multiItems by mutableStateOf<List<SelectableMediaItem>>(emptyList())
+    var selectedIds by mutableStateOf<Set<String>>(emptySet())
+    var showInstagramLogin by mutableStateOf(false)
 
     suspend fun downloadSingleToFile(
         mediaUrl: String,
@@ -274,6 +260,7 @@ fun LinkSaverScreen(
         output = null
         outputQualityLabel = null
         batchOutputs = emptyList()
+        batchSavedToLibrary = false
         batchProgress = null
         progress = null
         if (clearPicker) {
@@ -285,7 +272,7 @@ fun LinkSaverScreen(
         }
         busy = true
         job?.cancel()
-        job = scope.launch {
+        job = viewModelScope.launch {
             try {
                 block()
             } catch (_: SecurityException) {
@@ -417,45 +404,6 @@ fun LinkSaverScreen(
         }
     }
 
-    fun persistBatch(inVault: Boolean) {
-        scope.launch {
-            runCatching {
-                if (inVault && container.preferences.preferences.first().vaultPinHash == null) {
-                    val manifest = withContext(Dispatchers.IO) { writeVaultIntakeManifest(context, batchOutputs.map { VaultIntakeItem(Uri.fromFile(it).toString(), listOf(it.absolutePath)) }) }
-                    onOpenTool("vault", Uri.fromFile(manifest))
-                    return@launch
-                }
-                batchOutputs.forEach { file ->
-                    val type = when (file.extension.lowercase()) {
-                        "jpg", "jpeg", "png", "webp", "gif" -> MediaType.IMAGE
-                        "m4a", "mp3", "ogg", "wav" -> MediaType.AUDIO
-                        else -> MediaType.VIDEO
-                    }
-                    val target = if (inVault) com.reelkit.app.vault.runWithVaultAuth(context) {
-                        withContext(Dispatchers.IO) {
-                            File(context.filesDir, "vault/${System.nanoTime()}_${file.name}.rkv").also { encrypted ->
-                                encrypted.parentFile?.mkdirs()
-                                File(encrypted.parentFile, ".nomedia").createNewFile()
-                                VaultCrypto.encrypt(file, encrypted, context)
-                            }
-                        }
-                    } else persistForLibrary(context, file)
-                    try {
-                        container.database.mediaDao().upsert(MediaItemEntity(title = file.nameWithoutExtension, uriString = Uri.fromFile(target).toString(), filePath = target.absolutePath, mediaType = type, sourceTool = "public_link", sizeBytes = file.length(), isInVault = inVault))
-                    } catch (t: Throwable) { target.delete(); throw t }
-                }
-                if (!inVault) batchSavedToLibrary = true
-                if (inVault) {
-                    batchOutputs.forEach { it.delete() }
-                    batchOutputs = emptyList()
-                    output = null
-                }
-                AdManager.maybeShowInterstitial(context)
-                snackbarHostState.showSnackbar(context.getString(if (inVault) R.string.saved_to_vault else R.string.saved_to_collection))
-            }.onFailure { error = it.message }
-        }
-    }
-
     fun checkAndFetch(candidate: String, referer: String? = null, cookies: String? = null) {
         when (val check = PlatformPolicyGuard.check(candidate)) {
             LinkCheckResult.BlockedYouTube -> {
@@ -514,25 +462,103 @@ fun LinkSaverScreen(
         }
     }
 
-    LaunchedEffect(initialUrl) {
-        initialUrl?.let {
-            job?.cancel()
-            url = it
-            output = null
-            outputQualityLabel = null
-            batchOutputs = emptyList()
-            multiItems = emptyList()
-            selectedIds = emptySet()
-            profileBundle = null
-            profileTarget = null
-            error = null
-            blocked = false
-            if (it.isNotBlank() && PlatformPolicyGuard.check(it) is LinkCheckResult.Allowed) checkAndFetch(it)
-            if (PlatformPolicyGuard.check(it) == LinkCheckResult.BlockedYouTube) {
-                blocked = true
-                error = context.getString(R.string.youtube_policy_message)
+    fun openInitialUrl(value: String) {
+        url = value
+        checkAndFetch(value)
+    }
+
+    fun loadHighlight(tray: HighlightTrayItem, cookies: String) {
+        selectedHighlight = tray
+        selectedIds = emptySet()
+        highlightLoading = true
+        viewModelScope.launch {
+            try {
+                activeHighlightItems = ProfileMediaExtractor.fetchInstagramHighlightItems(tray.id, cookies).getOrDefault(emptyList())
+            } finally {
+                highlightLoading = false
             }
         }
+    }
+}
+
+@Composable
+fun LinkSaverScreen(
+    container: AppContainer,
+    initialUrl: String? = null,
+    onBack: () -> Unit = {},
+    onOpenTool: (String, Uri) -> Unit = { _, _ -> },
+) {
+    val context = LocalContext.current
+    val model: LinkSaverViewModel = androidx.lifecycle.viewmodel.compose.viewModel(
+        factory = object : androidx.lifecycle.ViewModelProvider.Factory {
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return LinkSaverViewModel(context.applicationContext) as T
+            }
+        },
+    )
+    with(model) {
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                output = output?.takeIf { it.isFile }
+                batchOutputs = batchOutputs.filter { it.isFile }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val prefs by container.preferences.preferences.collectAsStateWithLifecycle(initialValue = null as UserPreferences?)
+    val accepted = prefs?.disclaimerAccepted
+    val collections by container.database.collectionDao().observeAll().collectAsStateWithLifecycle(emptyList())
+    val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
+        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
+    }
+
+    fun persistBatch(inVault: Boolean) {
+        scope.launch {
+            runCatching {
+                if (inVault && container.preferences.preferences.first().vaultPinHash == null) {
+                    val manifest = withContext(Dispatchers.IO) { writeVaultIntakeManifest(context, batchOutputs.map { VaultIntakeItem(Uri.fromFile(it).toString(), listOf(it.absolutePath)) }) }
+                    onOpenTool("vault", Uri.fromFile(manifest))
+                    return@launch
+                }
+                batchOutputs.forEach { file ->
+                    val type = when (file.extension.lowercase()) {
+                        "jpg", "jpeg", "png", "webp", "gif" -> MediaType.IMAGE
+                        "m4a", "mp3", "ogg", "wav" -> MediaType.AUDIO
+                        else -> MediaType.VIDEO
+                    }
+                    val target = if (inVault) com.reelkit.app.vault.runWithVaultAuth(context) {
+                        withContext(Dispatchers.IO) {
+                            File(context.filesDir, "vault/${System.nanoTime()}_${file.name}.rkv").also { encrypted ->
+                                encrypted.parentFile?.mkdirs()
+                                File(encrypted.parentFile, ".nomedia").createNewFile()
+                                VaultCrypto.encrypt(file, encrypted, context)
+                            }
+                        }
+                    } else persistForLibrary(context, file)
+                    try {
+                        container.database.mediaDao().upsert(MediaItemEntity(title = file.nameWithoutExtension, uriString = Uri.fromFile(target).toString(), filePath = target.absolutePath, mediaType = type, sourceTool = "public_link", sizeBytes = file.length(), isInVault = inVault))
+                    } catch (t: Throwable) { target.delete(); throw t }
+                }
+                if (!inVault) batchSavedToLibrary = true
+                if (inVault) {
+                    batchOutputs.forEach { it.delete() }
+                    batchOutputs = emptyList()
+                    output = null
+                }
+                AdManager.maybeShowInterstitial(context)
+                snackbarHostState.showSnackbar(context.getString(if (inVault) R.string.saved_to_vault else R.string.saved_to_collection))
+            }.onFailure { error = it.message }
+        }
+    }
+
+    LaunchedEffect(initialUrl) {
+        initialUrlConsumer.consumeInitialUrlIfNeeded(initialUrl, ::openInitialUrl)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -818,13 +844,7 @@ fun LinkSaverScreen(
                                                         selectedIds = emptySet()
                                                         val ck = bundle.sessionCookies ?: ProfileMediaExtractor.readLocalInstagramCookies()
                                                         if (!ck.isNullOrBlank()) {
-                                                            highlightLoading = true
-                                                            scope.launch {
-                                                                activeHighlightItems = ProfileMediaExtractor
-                                                                    .fetchInstagramHighlightItems(tray.id, ck)
-                                                                    .getOrDefault(emptyList())
-                                                                highlightLoading = false
-                                                            }
+                                                            loadHighlight(tray, ck)
                                                         }
                                                     }
                                                     .padding(6.dp),
@@ -1220,6 +1240,7 @@ fun LinkSaverScreen(
         )
     }
 }
+    }
 
 @Composable
 private fun InstagramSignInPromptCard(onSignInClick: () -> Unit) {

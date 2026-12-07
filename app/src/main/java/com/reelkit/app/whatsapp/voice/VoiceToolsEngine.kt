@@ -115,7 +115,13 @@ object VoiceToolsEngine {
                 try {
                     if (continuation.isActive) {
                         transformer.start(androidx.media3.transformer.Composition.Builder(sequence).build(), output.absolutePath)
-                        pollRunnable = Media3Export.startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress)
+                        pollRunnable = Media3Export.startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress) {
+                            if (continuation.isActive) {
+                                runCatching { transformer.cancel() }
+                                output.delete()
+                                if (continuation.isActive) continuation.resumeWith(Result.failure(java.util.concurrent.TimeoutException("Audio merge stalled or exceeded its time limit")))
+                            }
+                        }
                     }
                 } catch (e: Exception) {
                     pollRunnable?.let { mainHandler.removeCallbacks(it) }

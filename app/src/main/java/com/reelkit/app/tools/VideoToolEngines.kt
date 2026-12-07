@@ -11,6 +11,7 @@ import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
@@ -36,8 +37,55 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeoutException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+/** Uses monotonic time; unavailable or unchanged progress does not extend the stall deadline. */
+internal class Media3StallWatchdog(
+    private val stallTimeoutMs: Long = 90_000L,
+    private val hardCapMs: Long = 20 * 60_000L,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private val startedAt = clock()
+    private var lastMovementAt = startedAt
+    private var highestProgress = 0
+
+    fun isTimedOut(progress: Int?): Boolean {
+        val now = clock()
+        if (now - startedAt >= hardCapMs || now - lastMovementAt >= stallTimeoutMs) return true
+        if (progress != null && progress > highestProgress) {
+            highestProgress = progress
+            lastMovementAt = now
+        }
+        return false
+    }
+}
+
+/** Adopts a strictly smaller second pass without truncating a valid first pass. */
+internal fun replaceOutputPreservingPassOne(pass1File: File, candidateFile: File?, outputFile: File): Boolean {
+    require(pass1File.isFile && pass1File.length() > 0L) { "First compression pass is empty" }
+    val adoptCandidate = candidateFile != null && candidateFile.isFile &&
+        candidateFile.length() in 1L until pass1File.length()
+    val selected = if (adoptCandidate) requireNotNull(candidateFile) else pass1File
+    if (selected.canonicalFile == outputFile.canonicalFile) return adoptCandidate
+    outputFile.parentFile?.mkdirs()
+    // Stage beside the destination so the replacement stays on the same filesystem.
+    val staged = File.createTempFile("compress_", ".tmp", outputFile.absoluteFile.parentFile)
+    try {
+        selected.copyTo(staged, overwrite = true)
+        try {
+            Files.move(staged.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: java.io.IOException) {
+            Files.move(staged.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        staged.delete()
+    }
+    return adoptCandidate
+}
 
 data class SegmentRange(val startMs: Long, val endMs: Long) {
     val durationMs get() = (endMs - startMs).coerceAtLeast(0)
@@ -362,17 +410,23 @@ object Media3Export {
         transformer: Transformer,
         isActive: () -> Boolean,
         onProgress: ((Float) -> Unit)?,
-    ): Runnable? {
-        if (onProgress == null) return null
+        onTimeout: () -> Unit,
+    ): Runnable {
         val holder = ProgressHolder()
+        val watchdog = Media3StallWatchdog()
         val poll = object : Runnable {
             override fun run() {
                 if (!isActive()) return
                 val state = runCatching { transformer.getProgress(holder) }.getOrNull()
-                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    onProgress((holder.progress / 100f).coerceIn(0f, 0.99f))
+                val progress = holder.progress.takeIf { state == Transformer.PROGRESS_STATE_AVAILABLE }
+                if (watchdog.isTimedOut(progress)) {
+                    onTimeout()
+                    return
                 }
-                handler.postDelayed(this, 200L)
+                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress?.invoke((holder.progress / 100f).coerceIn(0f, 0.99f))
+                }
+                handler.postDelayed(this, 250L)
             }
         }
         handler.post(poll)
@@ -458,7 +512,13 @@ object Media3Export {
             try {
                 if (continuation.isActive) {
                     transformer.start(edited, output.absolutePath)
-                    pollRunnable = startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress)
+                    pollRunnable = startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress) {
+                        if (continuation.isActive) {
+                            runCatching { transformer.cancel() }
+                            output.delete()
+                            if (continuation.isActive) continuation.resumeWithException(TimeoutException("Media export stalled or exceeded its time limit"))
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 pollRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -521,7 +581,13 @@ object Media3Export {
                 try {
                     if (continuation.isActive) {
                         transformer.start(composition, output.absolutePath)
-                        pollRunnable = startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress)
+                        pollRunnable = startProgressPolling(mainHandler, transformer, { continuation.isActive }, onProgress) {
+                            if (continuation.isActive) {
+                                runCatching { transformer.cancel() }
+                                output.delete()
+                                if (continuation.isActive) continuation.resumeWithException(TimeoutException("Audio replacement stalled or exceeded its time limit"))
+                            }
+                        }
                     }
                 } catch (e: Exception) {
                     pollRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -663,10 +729,11 @@ object VideoCompressorEngine {
                 pass2File.delete()
                 null
             }
-            if (pass2 != null && pass2.exists() && pass2.length() > 0L && pass2.length() < pass1.length()) {
-                withContext(Dispatchers.IO) { pass2.copyTo(output, overwrite = true) }
+            try {
+                withContext(Dispatchers.IO) { replaceOutputPreservingPassOne(pass1, pass2, output) }
+            } finally {
+                pass2File.delete()
             }
-            pass2File.delete()
         }
         onProgress?.invoke(1f)
         return output

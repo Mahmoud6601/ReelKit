@@ -18,6 +18,10 @@ import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import java.util.Base64
 import javax.crypto.AEADBadTagException
@@ -28,6 +32,16 @@ import javax.crypto.spec.GCMParameterSpec
 
 class VaultKeyInvalidatedException(cause: Throwable? = null) :
     java.security.GeneralSecurityException("Vault authentication key was permanently invalidated", cause)
+
+internal fun moveFileAtomically(source: File, target: File) {
+    try {
+        Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    } catch (_: AtomicMoveNotSupportedException) {
+        Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    } catch (_: UnsupportedOperationException) {
+        Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    }
+}
 
 object VaultCrypto {
     private const val ALIAS = "reelkit_vault_master_key"
@@ -359,14 +373,36 @@ object VaultCrypto {
         val tmp = File(targetEncrypted.parentFile, "${targetEncrypted.name}.v2tmp")
         try {
             encrypt(plainFile, tmp, key)
-            if (!tmp.renameTo(targetEncrypted)) {
-                tmp.copyTo(targetEncrypted, overwrite = true)
-                tmp.delete()
-            }
+            moveFileAtomically(tmp, targetEncrypted)
         } catch (t: Throwable) {
             runCatching { Log.w("VaultCrypto", "Vault background upgrade failed; keeping original encrypted file", t) }
+        } finally {
             tmp.delete()
         }
+    }
+
+    fun sweepOrphanedVaultFiles(
+        vaultDir: File,
+        trackedPaths: Set<String>,
+        minAgeMs: Long = 10 * 60_000L,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Int {
+        require(minAgeMs >= 0L)
+        if (!vaultDir.isDirectory || Files.isSymbolicLink(vaultDir.toPath())) return 0
+        val root = runCatching { vaultDir.canonicalFile }.getOrNull() ?: return 0
+        // If a tracked path cannot be resolved, leave every file intact rather than risk data loss.
+        val tracked = runCatching { trackedPaths.map { File(it).canonicalPath }.toSet() }.getOrNull() ?: return 0
+        var removed = 0
+        root.listFiles()?.forEach { file ->
+            runCatching {
+                if (file.extension !in setOf("rkv", "v2tmp")) return@runCatching
+                if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) return@runCatching
+                if (file.canonicalFile.parentFile != root || file.canonicalPath in tracked) return@runCatching
+                val modified = file.lastModified()
+                if (modified <= nowMs && nowMs - modified >= minAgeMs && file.delete()) removed++
+            }
+        }
+        return removed
     }
 
     fun encrypt(input: InputStream, output: OutputStream, key: SecretKey) {

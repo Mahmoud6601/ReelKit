@@ -83,6 +83,7 @@ import com.reelkit.app.ui.components.StudioChoiceChip
 import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.ToolEmptyHeroCard
 import com.reelkit.app.ui.components.VideoPlayerCard
+import com.reelkit.app.ui.components.PreviewPlayerHandle
 import com.reelkit.app.ui.navigation.ReelKitRoute
 import com.reelkit.app.ui.theme.ReelKitPalette
 import kotlinx.coroutines.CancellationException
@@ -98,10 +99,16 @@ internal fun requiredWorkingSpaceBytes(route: ReelKitRoute, inputSizeBytes: Long
     else -> inputSizeBytes.coerceAtLeast(0L) + 16L * 1024 * 1024
 }
 
+/** A null start with no running job means foreground-service startup failed. */
+internal fun resolveJobStartNullOutcome(hadActiveJob: Boolean, activeJobIdAfterNull: String?): Boolean =
+    hadActiveJob || activeJobIdAfterNull != null
+
 @Composable
 fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: Uri?, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val previewHandle = remember(route) { PreviewPlayerHandle() }
+    var previewActive by remember(route) { mutableStateOf(true) }
     var uri by remember(route) { mutableStateOf(initialUri) }
     var info by remember(route) { mutableStateOf<MediaMetadataInfo?>(null) }
     var validationError by remember(route) { mutableStateOf<String?>(null) }
@@ -157,6 +164,11 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
     fun launchTool() {
         val source = uri ?: return
         val metadata = info ?: return
+        val hadActiveJob = container.processingJobs.state.value is ProcessingJobState.Running
+        if (hadActiveJob) {
+            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.job_already_running)) }
+            return
+        }
         val estimatedTargetMb = if (route == ReelKitRoute.VideoCompressor) {
             val targetBytes = CompressionCalculator.calculate(metadata.durationMs, metadata.sizeBytes, metadata.width, metadata.height, preset, customMb).targetBytes
             ((targetBytes + 1024 * 1024 - 1) / (1024 * 1024)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
@@ -186,6 +198,8 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
         validationError = null
         container.processingJobs.clearArtifacts(route.path)
         var launchedJobId = ""
+        previewActive = false
+        previewHandle.releaseNow()
         val newJobId = container.processingJobs.start(
             title = jobTitle,
             cleanupPartial = { out.delete(); outputs.forEach { it.delete() } },
@@ -307,7 +321,10 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
         }
         if (newJobId == null) {
             out.delete()
-            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.job_already_running)) }
+            previewActive = true
+            val activeAfterNull = (container.processingJobs.state.value as? ProcessingJobState.Running)?.jobId
+            val messageId = if (resolveJobStartNullOutcome(hadActiveJob, activeAfterNull)) R.string.job_already_running else R.string.error_generic
+            scope.launch { snackbarHostState.showSnackbar(context.getString(messageId)) }
         } else {
             launchedJobId = newJobId
             activeJobId = newJobId
@@ -354,6 +371,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
     }
 
     LaunchedEffect(globalState, route) {
+        if (globalState !is ProcessingJobState.Running) previewActive = true
         val saved = container.processingJobs.getArtifacts(route.path)
         if (saved != null && (globalState is ProcessingJobState.Completed || activeJobId == saved.jobId)) {
             val existing = saved.outputPaths.map(::File).filter { it.isFile }
@@ -477,6 +495,8 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                 if (currentUri != null && currentInfo != null) {
                     VideoPlayerCard(
                         uri = currentUri,
+                        active = previewActive && !running,
+                        handle = previewHandle,
                         seekToMs = when {
                             route == ReelKitRoute.AudioExtractor || (route == ReelKitRoute.QuickEdit && quickMode == 3) -> trimStart
                             route == ReelKitRoute.FrameGrabber -> framePosition
@@ -674,7 +694,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                                 ),
                                 style = MaterialTheme.typography.titleMedium,
                             )
-                            VideoPlayerCard(Uri.fromFile(activePart))
+                            VideoPlayerCard(Uri.fromFile(activePart), active = previewActive && !running, handle = previewHandle)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedButton(
                                     onClick = { runWithStorageSavePermission { scope.launch { saveAndConfirm(context, listOf(activePart), SavedMediaKind.VIDEO, route.path, snackbarHostState) } } },
@@ -760,7 +780,7 @@ fun StudioToolScreen(route: ReelKitRoute, container: AppContainer, initialUri: U
                             Image(bmp.asImageBitmap(), contentDescription = stringResource(R.string.captured_frame), modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp))
                         }
                     } else {
-                        VideoPlayerCard(if (route == ReelKitRoute.VideoCompressor && showOriginal && currentUri != null) currentUri else Uri.fromFile(completedOutput))
+                        VideoPlayerCard(if (route == ReelKitRoute.VideoCompressor && showOriginal && currentUri != null) currentUri else Uri.fromFile(completedOutput), active = previewActive && !running, handle = previewHandle)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(

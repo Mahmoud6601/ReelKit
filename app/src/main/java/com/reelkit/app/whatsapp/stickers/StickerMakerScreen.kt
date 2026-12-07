@@ -73,6 +73,7 @@ import com.reelkit.app.ui.components.StudioCard
 import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.ToolEmptyHeroCard
 import com.reelkit.app.ui.components.VideoPlayerCard
+import com.reelkit.app.ui.components.PreviewPlayerHandle
 import com.reelkit.app.ui.theme.ReelKitPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -86,6 +87,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
     val context = LocalContext.current
     val videoImageLoader = rememberVideoImageLoader()
     val scope = rememberCoroutineScope()
+    val previewHandle = remember { PreviewPlayerHandle() }
     val snackbarHostState = remember { SnackbarHostState() }
     val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
         scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
@@ -159,7 +161,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                     )
                 } else {
                     if (isImageInput) AsyncImage(imageLoader = videoImageLoader, model = video, contentDescription = null, modifier = Modifier.fillMaxWidth().height(240.dp))
-                    else VideoPlayerCard(video!!, seekToMs = startMs, seekTrigger = seekTrigger, endAtMs = endMs)
+                    else VideoPlayerCard(video!!, seekToMs = startMs, seekTrigger = seekTrigger, endAtMs = endMs, active = !busy, handle = previewHandle)
                     OutlinedButton(
                         onClick = { picker.launch("video/*") },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -251,8 +253,9 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                             enabled = !busy && items.size < 30,
                             onClick = {
                                 val sourceVideo = video ?: return@StudioPrimaryButton
+                                busy = true
+                                previewHandle.releaseNow()
                                 scope.launch {
-                                    busy = true
                                     message = null
                                     runCatching {
                                         val selected = pack ?: repository.create(name.ifBlank { "ReelKit Stickers" }, "ReelKit").also { pack = it }

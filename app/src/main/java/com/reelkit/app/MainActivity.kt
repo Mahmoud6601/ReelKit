@@ -21,11 +21,14 @@ import com.reelkit.app.ui.theme.ReelKitTheme
 
 class MainActivity : AppCompatActivity() {
     private var sharedIntent by mutableStateOf<Intent?>(null)
+    private var sharedIntentConsumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) {
+        sharedIntentConsumed = savedInstanceState?.getBoolean("shared_intent_consumed", false) ?: false
+        if (!sharedIntentConsumed) {
+            if (!intent.hasExtra("reelkit_share_id")) intent.putExtra("reelkit_share_id", java.util.UUID.randomUUID().toString())
             sharedIntent = intent
         }
         val container = (application as ReelKitApplication).container
@@ -41,6 +44,7 @@ class MainActivity : AppCompatActivity() {
                             container = container,
                             sharedIntent = sharedIntent,
                             onSharedIntentHandled = {
+                                sharedIntentConsumed = true
                                 sharedIntent = null
                                 setIntent(Intent(Intent.ACTION_MAIN))
                             },
@@ -53,7 +57,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        sharedIntentConsumed = false
+        intent.putExtra("reelkit_share_id", java.util.UUID.randomUUID().toString())
         setIntent(intent)
         sharedIntent = intent
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("shared_intent_consumed", sharedIntentConsumed)
+        super.onSaveInstanceState(outState)
     }
 }

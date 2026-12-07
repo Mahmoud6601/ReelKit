@@ -2,6 +2,7 @@ package com.reelkit.app
 
 import android.app.Application
 import com.reelkit.app.di.AppContainer
+import com.reelkit.app.vault.VaultCrypto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +24,14 @@ class ReelKitApplication : Application() {
 
     private fun cleanupStaleCache() {
         appScope.launch {
+            runCatching {
+                val initializedContainer = containerOrNull() ?: return@runCatching
+                val vaultDir = File(filesDir, "vault")
+                if (vaultDir.isDirectory) {
+                    val trackedPaths = initializedContainer.database.mediaDao().vaultFilePaths().toSet()
+                    VaultCrypto.sweepOrphanedVaultFiles(vaultDir, trackedPaths)
+                }
+            }
             runCatching { File(cacheDir, "vault_play").deleteRecursively() }
             runCatching {
                 cacheDir.listFiles()?.forEach { f ->

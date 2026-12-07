@@ -8,6 +8,9 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -198,6 +201,87 @@ fun Context.findActivity(): Activity? {
     return null
 }
 
+internal class TimedActionGate(
+    private val staleTimeoutMs: Long = 90_000L,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
+) {
+    private var nextToken = 0L
+    private var heldToken: Long? = null
+    private var acquiredAtMs = 0L
+
+    init { require(staleTimeoutMs > 0L) }
+
+    @Synchronized
+    fun tryAcquire(): Long? {
+        val now = clock()
+        if (heldToken != null && now - acquiredAtMs < staleTimeoutMs) return null
+        return (++nextToken).also {
+            heldToken = it
+            acquiredAtMs = now
+        }
+    }
+
+    @Synchronized
+    fun release(token: Long) {
+        if (heldToken == token) heldToken = null
+    }
+}
+
+private class AdPresentationWatchdog(
+    activity: Activity,
+    private val enforceMaxHold: Boolean = true,
+    private val onUnavailable: () -> Unit,
+    private val onFinished: () -> Unit,
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val owner = activity as? androidx.lifecycle.LifecycleOwner
+    private val stopped = AtomicBoolean(false)
+    var showed = false
+        private set
+    private var paused = false
+    private val preShowTimeout = Runnable { if (!stopped.get() && !showed) onUnavailable() }
+    private val resumeTimeout = Runnable { if (!stopped.get()) onFinished() }
+    private val maxHoldTimeout = Runnable { if (!stopped.get()) onFinished() }
+    private val observer = LifecycleEventObserver { _, event ->
+        if (!stopped.get()) {
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    paused = true
+                    handler.removeCallbacks(resumeTimeout)
+                }
+                Lifecycle.Event.ON_RESUME -> if (paused) {
+                    handler.removeCallbacks(resumeTimeout)
+                    handler.postDelayed(resumeTimeout, 1_500L)
+                }
+                Lifecycle.Event.ON_DESTROY -> onFinished()
+                else -> Unit
+            }
+        }
+    }
+
+    fun start() {
+        if (stopped.get()) return
+        handler.postDelayed(preShowTimeout, 5_000L)
+        if (enforceMaxHold) handler.postDelayed(maxHoldTimeout, 90_000L)
+        owner?.lifecycle?.addObserver(observer)
+    }
+
+    fun markShown() {
+        if (stopped.get()) return
+        showed = true
+        handler.removeCallbacks(preShowTimeout)
+    }
+
+    fun stop() {
+        if (!stopped.compareAndSet(false, true)) return
+        handler.removeCallbacks(preShowTimeout)
+        handler.removeCallbacks(resumeTimeout)
+        handler.removeCallbacks(maxHoldTimeout)
+        if (Looper.myLooper() == Looper.getMainLooper()) owner?.lifecycle?.removeObserver(observer)
+        else handler.post { owner?.lifecycle?.removeObserver(observer) }
+    }
+}
+
 object AdManager {
     private const val TAG = "ReelKitAds"
     const val MAX_INTERSTITIALS_PER_SESSION = 15
@@ -207,13 +291,14 @@ object AdManager {
     @Volatile private var preloadedInterstitial: InterstitialAd? = null
     @Volatile private var loadingInterstitial = false
     internal val showingInterstitial = AtomicBoolean(false)
-    private val actionGate = AtomicBoolean(false)
+    private val actionGate = TimedActionGate()
     private val mainScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
     private val ioScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     @Volatile internal var lastDismissedAtMs: Long = 0L
     @Volatile private var interstitialRetryCount = 0
     @Volatile private var preloadedRewarded: RewardedAd? = null
     @Volatile private var loadingRewarded = false
+    internal val showingRewarded = AtomicBoolean(false)
 
     fun shouldShowInterstitial(
         nowMs: Long,
@@ -284,6 +369,12 @@ object AdManager {
         if (!ConsentManager.canRequestAds.value || preloadedRewarded != null || loadingRewarded || !isOnline(appContext)) return
         loadingRewarded = true
         mainScope.launch {
+            val handler = Handler(Looper.getMainLooper())
+            val loadFinished = AtomicBoolean(false)
+            val timeout = Runnable {
+                if (loadFinished.compareAndSet(false, true)) loadingRewarded = false
+            }
+            handler.postDelayed(timeout, 8_000L)
             runCatching {
                 RewardedAd.load(
                     appContext,
@@ -291,12 +382,16 @@ object AdManager {
                     AdRequest.Builder().build(),
                     object : RewardedAdLoadCallback() {
                         override fun onAdLoaded(ad: RewardedAd) {
+                            if (!loadFinished.compareAndSet(false, true)) return
+                            handler.removeCallbacks(timeout)
                             loadingRewarded = false
                             preloadedRewarded = ad
                             Log.d(TAG, "Rewarded ad preloaded")
                         }
 
                         override fun onAdFailedToLoad(error: LoadAdError) {
+                            if (!loadFinished.compareAndSet(false, true)) return
+                            handler.removeCallbacks(timeout)
                             loadingRewarded = false
                             preloadedRewarded = null
                             Log.w(TAG, "Rewarded preload failed: ${error.message}")
@@ -304,20 +399,23 @@ object AdManager {
                     },
                 )
             }.onFailure {
-                loadingRewarded = false
-                preloadedRewarded = null
-                Log.w(TAG, "Rewarded preload unavailable", it)
+                if (loadFinished.compareAndSet(false, true)) {
+                    handler.removeCallbacks(timeout)
+                    loadingRewarded = false
+                    preloadedRewarded = null
+                    Log.w(TAG, "Rewarded preload unavailable", it)
+                }
             }
         }
     }
 
     suspend fun showInterstitialBeforeAction(context: Context, action: () -> Unit) {
-        if (!actionGate.compareAndSet(false, true)) return
+        val token = actionGate.tryAcquire() ?: return
         try {
             maybeShowInterstitial(context)
             action()
         } finally {
-            actionGate.set(false)
+            actionGate.release(token)
         }
     }
 
@@ -355,69 +453,58 @@ object AdManager {
             if (activity.isFinishing || activity.isDestroyed) return@withContext false
             preloadedInterstitial = null
             suspendCancellableCoroutine { continuation ->
-                val handler = android.os.Handler(android.os.Looper.getMainLooper())
                 val released = AtomicBoolean(false)
-                var showed = false
-                val lifecycleOwner = activity as? androidx.lifecycle.LifecycleOwner
-                lateinit var watchdog: Runnable
-                lateinit var observer: LifecycleEventObserver
+                lateinit var watchdog: AdPresentationWatchdog
                 fun release(): Boolean {
                     // A late callback from an expired ad must not unlock a newer ad.
                     if (!released.compareAndSet(false, true)) return false
                     showingInterstitial.set(false)
-                    handler.removeCallbacks(watchdog)
+                    watchdog.stop()
                     mainScope.launch {
-                        lifecycleOwner?.lifecycle?.removeObserver(observer)
                         runCatching { ad.fullScreenContentCallback = null }
                     }
                     return true
                 }
-                watchdog = Runnable {
-                    if (!showed && release()) {
-                        Log.w(TAG, "Interstitial show timed out before callback; continuing action")
-                        preloadInterstitial(activity)
-                        if (continuation.isActive) continuation.resume(false)
+                fun finish(wasShown: Boolean) {
+                    if (!release()) return
+                    if (wasShown) {
+                        val dismissedAt = System.currentTimeMillis()
+                        lastDismissedAtMs = dismissedAt
+                        ioScope.launch { app.container.preferences.setLastInterstitialTimestamp(dismissedAt) }
                     }
+                    runCatching { preloadInterstitial(activity.applicationContext) }
+                    if (continuation.isActive) continuation.resume(wasShown)
                 }
-                observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_DESTROY && release()) {
-                        if (continuation.isActive) continuation.resume(false)
-                    }
-                }
+                watchdog = AdPresentationWatchdog(
+                    activity = activity,
+                    onUnavailable = { finish(false) },
+                    onFinished = { finish(watchdog.showed) },
+                )
                 runCatching {
-                    lifecycleOwner?.lifecycle?.addObserver(observer)
                     ad.fullScreenContentCallback = object : FullScreenContentCallback() {
                         override fun onAdShowedFullScreenContent() {
-                            if (released.get()) return
-                            showed = true
-                            handler.removeCallbacks(watchdog)
+                            if (released.get() || watchdog.showed) return
+                            watchdog.markShown()
                             sessionShownCount++
                         }
 
                         override fun onAdDismissedFullScreenContent() {
-                            if (!release()) return
-                            val dismissedAt = System.currentTimeMillis()
-                            lastDismissedAtMs = dismissedAt
-                            ioScope.launch { app.container.preferences.setLastInterstitialTimestamp(dismissedAt) }
-                            preloadInterstitial(activity)
-                            if (continuation.isActive) continuation.resume(true)
+                            finish(true)
                         }
 
                         override fun onAdFailedToShowFullScreenContent(error: AdError) {
-                            if (!release()) return
-                            preloadInterstitial(activity)
-                            if (continuation.isActive) continuation.resume(false)
+                            finish(false)
                         }
                     }
                     continuation.invokeOnCancellation { release() }
                     if (continuation.isActive) {
-                        handler.postDelayed(watchdog, 5_000L)
                         handedToCallback = true
-                        ad.show(activity)
+                        watchdog.start()
+                        if (!released.get()) ad.show(activity)
                     }
                 }.onFailure {
                     Log.w(TAG, "Interstitial show unavailable", it)
-                    if (release() && continuation.isActive) continuation.resume(false)
+                    finish(false)
                 }
             }
         } finally {
@@ -435,36 +522,72 @@ object AdManager {
             onUnavailable()
             return
         }
-        val cached = preloadedRewarded
-        if (cached != null) {
-            preloadedRewarded = null
-            presentRewarded(activity, cached, onReward, onDismissedWithoutReward, onUnavailable)
+        if (!showingRewarded.compareAndSet(false, true)) {
+            onUnavailable()
             return
         }
-        runCatching {
-            RewardedAd.load(
-                activity,
-                AdConfig.REWARDED,
-                AdRequest.Builder().build(),
-                object : RewardedAdLoadCallback() {
-                    override fun onAdLoaded(ad: RewardedAd) {
-                        if (activity.isFinishing || activity.isDestroyed) {
-                            preloadedRewarded = ad
-                            return
+        mainScope.launch {
+            val handler = Handler(Looper.getMainLooper())
+            val loadFinished = AtomicBoolean(false)
+            val finished = AtomicBoolean(false)
+            lateinit var timeout: Runnable
+            fun finishUnavailable() {
+                if (!finished.compareAndSet(false, true)) return
+                showingRewarded.set(false)
+                onUnavailable()
+            }
+            timeout = Runnable {
+                if (loadFinished.compareAndSet(false, true)) finishUnavailable()
+            }
+            fun present(ad: RewardedAd) {
+                handler.removeCallbacks(timeout)
+                if (activity.isFinishing || activity.isDestroyed) {
+                    finishUnavailable()
+                    return
+                }
+                presentRewarded(activity, ad, onReward, onDismissedWithoutReward, onUnavailable) {
+                    // Only this request may release its guard; expired load callbacks are ignored.
+                    if (finished.compareAndSet(false, true)) showingRewarded.set(false)
+                }
+            }
+            if (activity.isFinishing || activity.isDestroyed || !ConsentManager.canRequestAds.value) {
+                finishUnavailable()
+                return@launch
+            }
+            val cached = preloadedRewarded
+            if (cached != null) {
+                preloadedRewarded = null
+                loadFinished.set(true)
+                present(cached)
+                return@launch
+            }
+            handler.postDelayed(timeout, 8_000L)
+            runCatching {
+                RewardedAd.load(
+                    activity.applicationContext,
+                    AdConfig.REWARDED,
+                    AdRequest.Builder().build(),
+                    object : RewardedAdLoadCallback() {
+                        override fun onAdLoaded(ad: RewardedAd) {
+                            if (!loadFinished.compareAndSet(false, true)) return
+                            present(ad)
                         }
-                        presentRewarded(activity, ad, onReward, onDismissedWithoutReward, onUnavailable)
-                    }
 
-                    override fun onAdFailedToLoad(error: LoadAdError) {
-                        Log.w(TAG, "Rewarded load failed: ${error.message}")
-                        onUnavailable()
-                    }
-                },
-            )
-        }.onFailure {
-            loadingRewarded = false
-            Log.w(TAG, "Rewarded load unavailable", it)
-            onUnavailable()
+                        override fun onAdFailedToLoad(error: LoadAdError) {
+                            if (!loadFinished.compareAndSet(false, true)) return
+                            handler.removeCallbacks(timeout)
+                            Log.w(TAG, "Rewarded load failed: ${error.message}")
+                            finishUnavailable()
+                        }
+                    },
+                )
+            }.onFailure {
+                if (loadFinished.compareAndSet(false, true)) {
+                    handler.removeCallbacks(timeout)
+                    Log.w(TAG, "Rewarded load unavailable", it)
+                    finishUnavailable()
+                }
+            }
         }
     }
 
@@ -474,27 +597,51 @@ object AdManager {
         onReward: () -> Unit,
         onDismissedWithoutReward: () -> Unit,
         onUnavailable: () -> Unit,
+        onPresentationClosed: () -> Unit,
     ) {
-        var rewardEarned = false
+        val released = AtomicBoolean(false)
+        val callbackDelivered = AtomicBoolean(false)
+        lateinit var watchdog: AdPresentationWatchdog
+        fun deliver(callback: () -> Unit) {
+            if (callbackDelivered.compareAndSet(false, true)) callback()
+        }
+        fun finish(unavailable: Boolean) {
+            if (!released.compareAndSet(false, true)) return
+            watchdog.stop()
+            runCatching { ad.fullScreenContentCallback = null }
+            onPresentationClosed()
+            runCatching { preloadRewarded(activity.applicationContext) }
+            deliver(if (unavailable) onUnavailable else onDismissedWithoutReward)
+        }
+        watchdog = AdPresentationWatchdog(
+            activity = activity,
+            enforceMaxHold = false,
+            onUnavailable = { finish(true) },
+            onFinished = { finish(!watchdog.showed) },
+        )
         runCatching {
             ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+                override fun onAdShowedFullScreenContent() {
+                    if (!released.get()) watchdog.markShown()
+                }
+
                 override fun onAdDismissedFullScreenContent() {
-                    preloadRewarded(activity)
-                    if (!rewardEarned) onDismissedWithoutReward()
+                    finish(false)
                 }
 
                 override fun onAdFailedToShowFullScreenContent(error: AdError) {
-                    preloadRewarded(activity)
-                    onUnavailable()
+                    finish(true)
                 }
             }
-            ad.show(activity) {
-                rewardEarned = true
-                onReward()
+            watchdog.start()
+            if (!released.get()) {
+                ad.show(activity) {
+                    if (!released.get()) deliver(onReward)
+                }
             }
         }.onFailure {
             Log.w(TAG, "Rewarded show unavailable", it)
-            onUnavailable()
+            finish(true)
         }
     }
 }

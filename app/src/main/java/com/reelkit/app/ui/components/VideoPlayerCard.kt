@@ -1,6 +1,8 @@
 package com.reelkit.app.ui.components
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +59,58 @@ import androidx.media3.ui.PlayerView
 import com.reelkit.app.R
 import com.reelkit.app.ui.theme.ReelKitPalette
 import kotlinx.coroutines.delay
+import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** Releases decoder resources before an exporter needs the same codec channels. */
+class PreviewPlayerHandle() {
+    internal class Lease(
+        private val stop: () -> Unit,
+        private val clearVideoSurface: () -> Unit,
+        private val release: () -> Unit,
+    ) {
+        val released = AtomicBoolean(false)
+
+        fun releaseNow() {
+            if (!released.compareAndSet(false, true)) return
+            runCatching(stop)
+            runCatching(clearVideoSurface)
+            runCatching(release)
+        }
+    }
+
+    private val leases = mutableSetOf<Lease>()
+    internal var releaseEpoch by mutableLongStateOf(0L)
+        private set
+
+    internal constructor(stop: () -> Unit, clearVideoSurface: () -> Unit, release: () -> Unit) : this() {
+        leases += Lease(stop, clearVideoSurface, release)
+    }
+
+    internal fun attach(player: ExoPlayer): Lease {
+        return Lease(player::stop, player::clearVideoSurface, player::release).also { leases += it }
+    }
+
+    internal fun detach(lease: Lease) {
+        lease.releaseNow()
+        leases -= lease
+    }
+
+    /** Returns only after stop, surface clearing, and release have run on the main thread. */
+    fun releaseNow() {
+        val action = {
+            if (leases.any { !it.released.get() }) {
+                leases.forEach { it.releaseNow() }
+                releaseEpoch++
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) action() else {
+            val task = FutureTask<Unit> { action() }
+            check(Handler(Looper.getMainLooper()).post(task)) { "Main thread is unavailable" }
+            task.get()
+        }
+    }
+}
 
 @Composable
 fun VideoPlayerCard(
@@ -66,15 +120,31 @@ fun VideoPlayerCard(
     seekTrigger: Int = 0,
     endAtMs: Long? = null,
     onPosition: ((Long) -> Unit)? = null,
+    active: Boolean = true,
+    handle: PreviewPlayerHandle? = null,
 ) {
     val context = LocalContext.current
-    val player = remember(uri) {
+    val previewHandle = handle ?: remember { PreviewPlayerHandle() }
+    if (!active) {
+        previewHandle.releaseNow()
+        Card(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+            Box(
+                modifier = Modifier.fillMaxWidth().height(206.dp).background(ReelKitPalette.playerCanvas),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, tint = Color.White.copy(alpha = .5f))
+            }
+        }
+        return
+    }
+    val player = remember(uri, previewHandle, previewHandle.releaseEpoch) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
             prepare()
             playWhenReady = false
         }
     }
+    val playerLease = remember(player) { previewHandle.attach(player) }
     var playing by remember(uri) { mutableStateOf(false) }
     var position by remember(uri) { mutableLongStateOf(0L) }
     var duration by remember(uri) { mutableLongStateOf(0L) }
@@ -111,18 +181,18 @@ fun VideoPlayerCard(
         }
         player.addListener(listener)
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_PAUSE) player.pause()
+            if (event == Lifecycle.Event.ON_PAUSE && !playerLease.released.get()) player.pause()
         }
         owner.lifecycle.addObserver(observer)
         onDispose {
-            player.removeListener(listener)
+            if (!playerLease.released.get()) player.removeListener(listener)
             owner.lifecycle.removeObserver(observer)
-            player.release()
+            previewHandle.detach(playerLease)
         }
     }
 
     LaunchedEffect(player, seekToMs, seekTrigger) {
-        if (seekToMs != null) {
+        if (seekToMs != null && !playerLease.released.get()) {
             val target = seekToMs.coerceAtLeast(0L)
             player.seekTo(target)
             position = target
@@ -131,7 +201,7 @@ fun VideoPlayerCard(
 
     LaunchedEffect(player, playing, endAtMs) {
         if (!playing) return@LaunchedEffect
-        while (playing) {
+        while (playing && !playerLease.released.get()) {
             val currentPos = player.currentPosition.coerceAtLeast(0L)
             val currentDur = player.duration.coerceAtLeast(0L)
             if (currentDur > 0L) duration = currentDur

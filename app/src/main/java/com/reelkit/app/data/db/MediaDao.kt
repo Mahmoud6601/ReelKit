@@ -35,6 +35,9 @@ interface MediaDao {
     @Query("SELECT * FROM media_items WHERE isInVault = 1 ORDER BY createdAt DESC")
     fun observeVault(): Flow<List<MediaItemEntity>>
 
+    @Query("SELECT filePath FROM media_items WHERE isInVault = 1 AND filePath IS NOT NULL")
+    suspend fun vaultFilePaths(): List<String>
+
     @androidx.room.Upsert
     suspend fun upsert(item: MediaItemEntity): Long
 
