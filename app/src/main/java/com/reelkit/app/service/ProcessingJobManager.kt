@@ -22,7 +22,7 @@ sealed interface ProcessingJobState {
     data object Idle : ProcessingJobState
     data class Running(val jobId: String, val title: String, val progressFloat: Float, val stepLabel: String) : ProcessingJobState
     data class Completed(val jobId: String, val summary: String) : ProcessingJobState
-    data class Failed(val jobId: String, val errorMessage: String) : ProcessingJobState
+    data class Failed(val jobId: String, val errorMessage: String, val cause: Throwable? = null) : ProcessingJobState
     data object Cancelled : ProcessingJobState
 }
 
@@ -108,7 +108,7 @@ class ProcessingJobManager(
                 activeJobId = null
                 activeToolKey?.let { runningSourceUris.remove(it) }
                 activeToolKey = null
-                mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Foreground service failed to start")
+                mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Foreground service failed to start", t)
                 return null
             }
             active = scope.launch {
@@ -144,7 +144,7 @@ class ProcessingJobManager(
                     runCatching { cleanup?.invoke() }
                     synchronized(stateLock) {
                         if (activeJobId == id && mutableState.value is ProcessingJobState.Running) {
-                            mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Processing failed")
+                            mutableState.value = ProcessingJobState.Failed(id, t.message ?: "Processing failed", t)
                             activeJobId = null
                             activeToolKey?.let { runningSourceUris.remove(it) }
                             activeToolKey = null
@@ -155,8 +155,10 @@ class ProcessingJobManager(
                     runCatching {
                         if (stopServiceAction != null && appContext != null) {
                             stopServiceAction.invoke(appContext)
-                        } else if (appContext != null) {
-                            appContext.stopService(serviceIntent)
+                        } else if (stopServiceAction != null) {
+                            // Unit-test path with null Context, matching startServiceAction above.
+                            @Suppress("UNCHECKED_CAST")
+                            (stopServiceAction as (Context?) -> Unit).invoke(null)
                         }
                     }
                 }

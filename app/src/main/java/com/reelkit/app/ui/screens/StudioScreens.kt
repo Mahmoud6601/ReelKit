@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Compress
@@ -35,7 +37,6 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
@@ -45,6 +46,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -344,7 +346,6 @@ fun ToolsScreen(onTool: (ReelKitRoute) -> Unit) {
                 ToolSpec(R.string.audio_extractor, R.string.audio_extractor_sub, Icons.Rounded.MusicNote, ReelKitRoute.AudioExtractor, ReelKitPalette.cyan),
                 ToolSpec(R.string.vertical_blur, R.string.vertical_blur_sub, Icons.Rounded.BlurOn, ReelKitRoute.VerticalBlur, ReelKitPalette.coral),
                 ToolSpec(R.string.quick_edit, R.string.quick_edit_sub, Icons.Rounded.Edit, ReelKitRoute.QuickEdit, ReelKitPalette.coral),
-                ToolSpec(R.string.frame_grabber, R.string.frame_grabber_sub, Icons.Rounded.PhotoCamera, ReelKitRoute.FrameGrabber, ReelKitPalette.warning),
             ),
         ),
         Triple(
@@ -485,18 +486,32 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
             }
             item {
                 StudioCard {
-                    TextButton(onClick = {
-                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://mahmoud6601.github.io/reelkit-privacy/"))) }
-                    }) { Text(stringResource(R.string.open_privacy_policy)) }
-                    Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
-                    Text(stringResource(R.string.version, BuildConfig.VERSION_NAME), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = { showOwnership = true }) {
-                        Icon(Icons.Rounded.Info, contentDescription = null)
-                        Text(stringResource(R.string.ownership), Modifier.padding(start = 8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ReelKitBrandTile()
+                        Column {
+                            Text(stringResource(R.string.about), style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                stringResource(R.string.version, BuildConfig.VERSION_NAME),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                    TextButton(onClick = { showPrivacy = true }) {
-                        Icon(Icons.Rounded.Shield, contentDescription = null)
-                        Text(stringResource(R.string.privacy), Modifier.padding(start = 8.dp))
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SettingsActionRow(Icons.Rounded.Shield, stringResource(R.string.privacy)) { showPrivacy = true }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingsActionRow(Icons.Rounded.Info, stringResource(R.string.ownership)) { showOwnership = true }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    SettingsActionRow(
+                        Icons.AutoMirrored.Rounded.OpenInNew,
+                        stringResource(R.string.open_privacy_policy),
+                        trailingIcon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    ) {
+                        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://mahmoud6601.github.io/reelkit-privacy/"))) }
                     }
                 }
             }
@@ -523,6 +538,29 @@ fun SettingsScreen(container: AppContainer, onBack: () -> Unit) {
             confirmLabel = stringResource(R.string.close),
             onDismiss = { showPrivacy = false },
         )
+    }
+}
+
+@Composable
+private fun SettingsActionRow(
+    icon: ImageVector,
+    label: String,
+    trailingIcon: ImageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Icon(trailingIcon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 

@@ -62,14 +62,12 @@ import com.reelkit.app.R
 import com.reelkit.app.ads.AdManager
 import com.reelkit.app.data.db.ReelKitDatabase
 import com.reelkit.app.data.db.StickerPackEntity
-import com.reelkit.app.media.MediaStoreSaver
 import com.reelkit.app.media.MediaValidationResult
 import com.reelkit.app.media.MediaValidator
-import com.reelkit.app.media.SavedMediaKind
-import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioCard
+import com.reelkit.app.ui.components.formatUserFacingError
 import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.ToolEmptyHeroCard
 import com.reelkit.app.ui.components.VideoPlayerCard
@@ -89,9 +87,6 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
     val scope = rememberCoroutineScope()
     val previewHandle = remember { PreviewPlayerHandle() }
     val snackbarHostState = remember { SnackbarHostState() }
-    val runWithStorageSavePermission = rememberMediaSavePermissionGate(context) {
-        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.storage_permission_required)) }
-    }
     val repository = remember { StickerPackRepository(context, db) }
     val packs by repository.packs.collectAsState(initial = emptyList())
     var pack by remember { mutableStateOf<StickerPackEntity?>(null) }
@@ -99,7 +94,6 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
     var caption by remember { mutableStateOf("") }
     var fit by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<AnimatedWebPEncoder.Result?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var name by remember { mutableStateOf("") }
     var isImageInput by remember(video) { mutableStateOf(false) }
@@ -109,8 +103,8 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
     var endMs by remember { mutableLongStateOf(3_000L) }
     val itemsFlow = remember(pack?.identifier) { pack?.let { repository.items(it.identifier) } ?: flowOf(emptyList()) }
     val items by itemsFlow.collectAsState(initial = emptyList())
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { video = it; result = null } }
-    val pickerImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { video = it; result = null } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { video = it } }
+    val pickerImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) { video = it } }
     val whatsappLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { activityResult ->
         val resText = if (activityResult.resultCode == Activity.RESULT_OK) R.string.pack_sent_whatsapp else R.string.pack_cancelled_whatsapp
         scope.launch { snackbarHostState.showSnackbar(context.getString(resText)) }
@@ -175,7 +169,6 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                             text = stringResource(R.string.sticker_trim, startMs / 1000, endMs / 1000),
                             style = MaterialTheme.typography.titleSmall,
                         )
-                        Spacer(Modifier.height(10.dp))
                         val safeDuration = durationMs.coerceAtLeast(1_000L)
                         val maxStart = (safeDuration - 1_000L).coerceAtLeast(0L)
                         val endLower = (startMs + 1_000L).coerceAtMost(safeDuration)
@@ -222,14 +215,13 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                     scope.launch {
                                         runCatching { repository.create(name.ifBlank { "ReelKit Stickers" }, "ReelKit") }
                                             .onSuccess { pack = it; name = "" }
-                                            .onFailure { message = it.message }
+                                            .onFailure { message = formatUserFacingError(context, it.message, it) }
                                     }
                                 },
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text(stringResource(R.string.create_pack)) }
                         }
                         if (packs.isNotEmpty()) {
-                            Spacer(Modifier.height(10.dp))
                             var expanded by remember { mutableStateOf(false) }
                             LaunchedEffect(packs, pack) { if (pack == null) pack = packs.firstOrNull() }
                             ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = !expanded }) {
@@ -247,7 +239,6 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                 }
                             }
                         }
-                        Spacer(Modifier.height(10.dp))
                         StudioPrimaryButton(
                             text = stringResource(if (busy) R.string.processing else R.string.generate_sticker),
                             enabled = !busy && items.size < 30,
@@ -270,14 +261,14 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                         }
                                         repository.add(selected.identifier, made.sticker, trayImage = made.tray.takeIf { items.isEmpty() })
                                         tray.delete()
-                                        result = made
-                                    }.onFailure { message = it.message }
+                                    }.onSuccess {
+                                        scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.sticker_added_to_pack)) }
+                                    }.onFailure { message = formatUserFacingError(context, it.message, it) }
                                     busy = false
                                 }
                             },
                         )
                         pack?.let { selected ->
-                            Spacer(Modifier.height(10.dp))
                             Text(stringResource(R.string.sticker_pack_progress, items.size, 3), style = MaterialTheme.typography.bodyMedium)
                             if (items.size < 3) {
                                 Spacer(Modifier.height(4.dp))
@@ -289,14 +280,13 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                         scope.launch {
                                             busy = true
                                             runCatching { withContext(Dispatchers.IO) { repository.padToThree(selected.identifier) } }
-                                                .onFailure { message = it.message }
+                                                .onFailure { message = formatUserFacingError(context, it.message, it) }
                                             busy = false
                                         }
                                     },
                                     modifier = Modifier.heightIn(min = 48.dp),
                                 ) { Text(stringResource(R.string.add_starter_stickers)) }
                             }
-                            Spacer(Modifier.height(12.dp))
                             if (busy) {
                                 Spacer(Modifier.height(8.dp))
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -310,7 +300,7 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                     onClick = {
                                         val (waIntent, err) = repository.buildWhatsAppIntent(selected, targetPackage)
                                         if (err != null) {
-                                            message = err
+                                            message = formatUserFacingError(context, err)
                                         } else if (waIntent != null) {
                                             scope.launch {
                                                 runCatching { AdManager.showInterstitialBeforeAction(context) { whatsappLauncher.launch(waIntent) } }
@@ -331,54 +321,8 @@ fun StickerMakerScreen(db: ReelKitDatabase, initialUri: Uri? = null, onBack: () 
                                     }
                                 }
                             }
-                            TextButton(enabled = !busy, onClick = { scope.launch { repository.deletePack(selected.identifier); pack = null; result = null } }) { Text(stringResource(R.string.delete_pack)) }
+                            TextButton(enabled = !busy, onClick = { scope.launch { repository.deletePack(selected.identifier); pack = null } }) { Text(stringResource(R.string.delete_pack)) }
 
-                        }
-                    }
-                }
-                result?.let { made ->
-                    StudioCard {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            AsyncImage(imageLoader = videoImageLoader, model = made.sticker, contentDescription = null, modifier = Modifier.size(84.dp))
-                            Column {
-                                Text(stringResource(R.string.sticker_result_meta, made.sticker.length() / 1024, made.fps), style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    stringResource(R.string.sticker_spec_ok),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ReelKitPalette.success,
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    TextButton(
-                                        onClick = {
-                                            scope.launch {
-                                                val shareUri = MediaStoreSaver.prepareShareUri(context, made.sticker)
-                                                AdManager.showInterstitialBeforeAction(context) {
-                                                    MediaStoreSaver.shareFile(context, shareUri, "image/webp")
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                    ) {
-                                        Text(stringResource(R.string.share))
-                                    }
-                                    TextButton(
-                                        onClick = {
-                                            runWithStorageSavePermission {
-                                                scope.launch {
-                                                    runCatching {
-                                                        withContext(Dispatchers.IO) {
-                                                            MediaStoreSaver.save(context, made.sticker, SavedMediaKind.IMAGE, "sticker_maker", width = made.width, height = made.height)
-                                                        }
-                                                        AdManager.maybeShowInterstitial(context)
-                                                        snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
-                                                    }.onFailure { message = it.message }
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.heightIn(min = 48.dp),
-                                    ) { Text(stringResource(R.string.save)) }
-                                }
-                            }
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
     <exclude domain="file" path="vault" />
+    <exclude domain="file" path="vault_thumbs" />
         <exclude domain="file" path="library" />
         <exclude domain="file" path="stickers" />
     <exclude domain="file" path="datastore" />

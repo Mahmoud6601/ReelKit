@@ -300,7 +300,13 @@ object FastMp4Muxer {
         } catch (_: Exception) { false } finally { runCatching { extractor?.release() } }
     }
 
-    fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File): File {
+    fun muxVideoAndAudio(
+        videoFile: File,
+        audioFile: File,
+        outputFile: File,
+        checkCancelled: () -> Unit = {},
+    ): File {
+        checkCancelled()
         outputFile.parentFile?.mkdirs()
         outputFile.delete()
         val videoExtractor = MediaExtractor()
@@ -345,6 +351,7 @@ object FastMp4Muxer {
             var lastVideoPts = -1L
             var lastAudioPts = -1L
             while (videoActive || audioActive) {
+                checkCancelled()
                 val isVideo = videoActive && (!audioActive || videoExtractor.sampleTime - videoOffset <= audioExtractor.sampleTime - audioOffset)
                 val extractor = if (isVideo) videoExtractor else audioExtractor
                 val offset = if (isVideo) videoOffset else audioOffset
@@ -364,6 +371,7 @@ object FastMp4Muxer {
                 val active = sampleSize >= 0 && extractor.advance() && extractor.sampleTrackIndex >= 0
                 if (isVideo) videoActive = active else audioActive = active
             }
+            checkCancelled()
             muxer.stop()
             return outputFile
         } catch (t: Throwable) {

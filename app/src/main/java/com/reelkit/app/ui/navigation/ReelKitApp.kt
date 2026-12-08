@@ -67,10 +67,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.reelkit.app.R
+import com.reelkit.app.media.MediaStoreSaver
+import com.reelkit.app.vault.VaultIntakeItem
+import com.reelkit.app.vault.writeVaultIntakeManifest
 import com.reelkit.app.di.AppContainer
 import com.reelkit.app.links.LinkSaverScreen
 import com.reelkit.app.tools.AudioExtractorScreen
-import com.reelkit.app.tools.FrameGrabberScreen
 import com.reelkit.app.tools.QuickEditScreen
 import com.reelkit.app.tools.StatusSplitterScreen
 import com.reelkit.app.tools.VerticalBlurScreen
@@ -102,6 +104,7 @@ fun ReelKitApp(
     var sharedQueue by rememberSaveable { mutableStateOf(listOf<String>()) }
     var pendingMergeAudioUris by rememberSaveable { mutableStateOf(listOf<String>()) }
     var sharedQueueKinds by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var sharedQueueDeleteUris by rememberSaveable { mutableStateOf(listOf<String?>()) }
     val sharedQueueIsImage = sharedQueueKinds.firstOrNull() == SharedMediaKind.IMAGE.name
     val sharedQueueIsAudio = sharedQueueKinds.firstOrNull() == SharedMediaKind.AUDIO.name
     val snackbarHostState = remember { SnackbarHostState() }
@@ -115,6 +118,7 @@ fun ReelKitApp(
         },
     )
     var chooserVisible by rememberSaveable { mutableStateOf(false) }
+    var openingSharedTool by remember { mutableStateOf(false) }
     val chooserUri = sharedQueue.firstOrNull()?.toUri()
     val tabs = listOf(
         Triple(ReelKitRoute.Home, R.string.home, Icons.Rounded.Home),
@@ -181,10 +185,12 @@ fun ReelKitApp(
         if (staged.isNotEmpty()) {
             sharedQueue = staged.map { it.uriString }
             sharedQueueKinds = staged.map { it.kind.name }
+            sharedQueueDeleteUris = staged.map { it.sourceMediaStoreDeleteUri }
             if (isAllAudioSharedBatch(staged) && canOpenTool(ReelKitRoute.VoiceTools.path)) {
                 pendingMergeAudioUris = sharedQueue
                 sharedQueue = emptyList()
                 sharedQueueKinds = emptyList()
+                sharedQueueDeleteUris = emptyList()
                 chooserVisible = false
                 nav.navigate(ReelKitRoute.VoiceTools.path) { launchSingleTop = true }
             } else {
@@ -307,7 +313,6 @@ fun ReelKitApp(
             composable("${ReelKitRoute.AudioExtractor.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> AudioExtractorScreen(container, argUri(e)) { nav.popBackStack() } }
             composable("${ReelKitRoute.VerticalBlur.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> VerticalBlurScreen(container, argUri(e)) { nav.popBackStack() } }
             composable("${ReelKitRoute.QuickEdit.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> QuickEditScreen(container, argUri(e)) { nav.popBackStack() } }
-            composable("${ReelKitRoute.FrameGrabber.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> FrameGrabberScreen(container, argUri(e)) { nav.popBackStack() } }
             composable(ReelKitRoute.StatusSaver.path) { StatusSaverScreen(container.preferences, { route, uri -> openUriTool(route, uri) }) { nav.popBackStack() } }
             composable("${ReelKitRoute.StickerMaker.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> StickerMakerScreen(container.database, argUri(e)) { nav.popBackStack() } }
             composable("${ReelKitRoute.VoiceTools.path}?initialUri={initialUri}", arguments = uriArgs()) { e -> VoiceToolsScreen(argUri(e), container.preferences, initialMergeUris = pendingMergeAudioUris.map(Uri::parse), onConsumeMergeUris = { pendingMergeAudioUris = emptyList() }) { nav.popBackStack() } }
@@ -316,7 +321,11 @@ fun ReelKitApp(
 
     if (chooserVisible) {
         chooserUri?.let { uri ->
-            ModalBottomSheet(onDismissRequest = { sharedQueue = emptyList(); chooserVisible = false }) {
+            ModalBottomSheet(onDismissRequest = {
+                if (!openingSharedTool) {
+                    sharedQueue = emptyList(); sharedQueueKinds = emptyList(); sharedQueueDeleteUris = emptyList(); chooserVisible = false
+                }
+            }) {
                 Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(stringResource(R.string.choose_reelkit_tool), style = MaterialTheme.typography.titleLarge)
                     if (sharedQueue.size > 1) {
@@ -326,10 +335,12 @@ fun ReelKitApp(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            TextButton(onClick = {
+                            TextButton(enabled = !openingSharedTool, onClick = {
+                                if (openingSharedTool) return@TextButton
                                 if (sharedQueue.size <= 1) chooserVisible = false
                                 sharedQueue = sharedQueue.drop(1)
                                 sharedQueueKinds = sharedQueueKinds.drop(1)
+                                sharedQueueDeleteUris = sharedQueueDeleteUris.drop(1)
                             }) {
                                 Text(stringResource(R.string.skip_item))
                             }
@@ -351,7 +362,6 @@ fun ReelKitApp(
                                 ReelKitRoute.AudioExtractor,
                                 ReelKitRoute.VerticalBlur,
                                 ReelKitRoute.QuickEdit,
-                                ReelKitRoute.FrameGrabber,
                                 ReelKitRoute.StickerMaker,
                                 ReelKitRoute.VoiceTools,
                                 ReelKitRoute.Vault,
@@ -365,16 +375,47 @@ fun ReelKitApp(
                                     ReelKitRoute.AudioExtractor -> R.string.audio_extractor
                                     ReelKitRoute.VerticalBlur -> R.string.vertical_blur
                                     ReelKitRoute.QuickEdit -> R.string.quick_edit
-                                    ReelKitRoute.FrameGrabber -> R.string.frame_grabber
                                     ReelKitRoute.StickerMaker -> R.string.sticker_maker
                                     ReelKitRoute.VoiceTools -> R.string.voice_tools
                                     else -> R.string.vault
                                 }
-                                TextButton(onClick = {
-                                    if (openUriTool(r.path, uri)) {
-                                        chooserVisible = false
-                                        sharedQueue = sharedQueue.drop(1)
-                                        sharedQueueKinds = sharedQueueKinds.drop(1)
+                                TextButton(enabled = !openingSharedTool, onClick = {
+                                    if (openingSharedTool) return@TextButton
+                                    openingSharedTool = true
+                                    val deleteUri = sharedQueueDeleteUris.firstOrNull()
+                                    val sharedKind = sharedQueueKinds.firstOrNull()
+                                    scope.launch {
+                                        try {
+                                            val toolUri = if (r == ReelKitRoute.Vault) {
+                                                if (!canOpenTool(r.path)) return@launch
+                                                val manifest = withContext(Dispatchers.IO) {
+                                                    writeVaultIntakeManifest(context, listOf(VaultIntakeItem(
+                                                        sourceUriOrPath = uri.toString(),
+                                                        deleteFilePathsAfterImport = stagedCachePathsForDeletion(context.cacheDir, uri),
+                                                        mediaStoreDeleteUri = deleteUri,
+                                                    )))
+                                                }
+                                                Uri.fromFile(manifest)
+                                            } else uri
+                                            if (openUriTool(r.path, toolUri)) {
+                                                // A new incoming batch may replace the chooser while IO is running.
+                                                if (sharedQueue.firstOrNull() == uri.toString() &&
+                                                    sharedQueueKinds.firstOrNull() == sharedKind &&
+                                                    sharedQueueDeleteUris.firstOrNull() == deleteUri
+                                                ) {
+                                                    chooserVisible = false
+                                                    sharedQueue = sharedQueue.drop(1)
+                                                    sharedQueueKinds = sharedQueueKinds.drop(1)
+                                                    sharedQueueDeleteUris = sharedQueueDeleteUris.drop(1)
+                                                }
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            snackbarHostState.showSnackbar(context.getString(R.string.read_media_failed))
+                                        } finally {
+                                            openingSharedTool = false
+                                        }
                                     }
                                 }) {
                                     Text(stringResource(label))
@@ -390,7 +431,11 @@ fun ReelKitApp(
 
 enum class SharedMediaKind { VIDEO, AUDIO, IMAGE }
 
-data class StagedSharedItem(val uriString: String, val kind: SharedMediaKind)
+data class StagedSharedItem(
+    val uriString: String,
+    val kind: SharedMediaKind,
+    val sourceMediaStoreDeleteUri: String? = null,
+)
 
 internal fun classifySharedItemKind(
     mimeType: String?,
@@ -478,9 +523,11 @@ internal suspend fun stageSharedItem(
             }
         }.getOrNull() else null
         val kind = classifySharedItemKind(mime, displayName, uri.toString(), intentMimeType)
+        // Resolve while the original provider URI is available, before copying to shared_intake.
+        val sourceMediaStoreDeleteUri = MediaStoreSaver.resolveMediaStoreDeleteUri(context, uri)?.toString()
         if (uri.scheme.equals("file", true)) {
             return@withContext if (uri.path?.let(::File)?.let { it.isFile && it.canRead() && it.length() > 0 } == true)
-                ShareStageResult(StagedSharedItem(uri.toString(), kind)) else ShareStageResult(failure = ShareStageFailure.READ_FAILED)
+                ShareStageResult(StagedSharedItem(uri.toString(), kind, sourceMediaStoreDeleteUri)) else ShareStageResult(failure = ShareStageFailure.READ_FAILED)
         }
         if (!uri.scheme.equals("content", true)) return@withContext ShareStageResult(failure = ShareStageFailure.READ_FAILED)
         val ext = (displayName ?: uri.lastPathSegment.orEmpty()).substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
@@ -508,7 +555,7 @@ internal suspend fun stageSharedItem(
             }
         } ?: throw java.io.IOException("Unreadable shared media")
         if (target.length() == 0L) throw java.io.IOException("Empty shared media")
-        ShareStageResult(StagedSharedItem(Uri.fromFile(target).toString(), kind))
+        ShareStageResult(StagedSharedItem(Uri.fromFile(target).toString(), kind, sourceMediaStoreDeleteUri))
     } catch (e: kotlinx.coroutines.CancellationException) {
         dest?.delete()
         throw e
@@ -522,6 +569,14 @@ internal suspend fun stageSharedItem(
 }
 
 private class SharedIntakeStorageException : java.io.IOException("Insufficient shared intake space")
+
+internal fun stagedCachePathsForDeletion(cacheDir: File, uri: Uri): List<String> {
+    if (!uri.scheme.equals("file", ignoreCase = true)) return emptyList()
+    val path = uri.path ?: return emptyList()
+    val stagedRoot = runCatching { File(cacheDir, "shared_intake").canonicalPath }.getOrNull() ?: return emptyList()
+    val candidate = runCatching { File(path).canonicalPath }.getOrNull() ?: return emptyList()
+    return if (candidate.startsWith(stagedRoot + File.separator)) listOf(path) else emptyList()
+}
 
 private fun uriArgs() = listOf(navArgument("initialUri") { type = NavType.StringType; nullable = true; defaultValue = null })
 private fun argUri(entry: NavBackStackEntry): Uri? = entry.arguments?.getString("initialUri")?.let(Uri::parse)

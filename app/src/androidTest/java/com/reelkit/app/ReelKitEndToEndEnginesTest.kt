@@ -150,19 +150,6 @@ class ReelKitEndToEndEnginesTest {
         assertTrue("Expected ~3s, got ${info.durationMs}", info.durationMs in 2_500..3_600)
     }
 
-    @Test fun frameGrabberDecodesPngAndJpegAt1500ms() {
-        listOf(true, false).forEach { png ->
-            val file = FrameGrabberEngine.capture(context, uri(fixtures.landscape), 1_500, png)
-            try {
-                assertEquals(if (png) "png" else "jpg", file.extension)
-                val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                assertNotNull(bitmap)
-                try { assertEquals(640, bitmap.width); assertEquals(360, bitmap.height) }
-                finally { bitmap.recycle() }
-            } finally { file.delete() }
-        }
-    }
-
     @Test fun stickerMakerProducesBoundedAnimatedWebPAndPngTray() = engine {
         val result = AnimatedWebPEncoder.encode(context, uri(fixtures.landscape), output("sticker.webp"), output("tray.png"), 0, 2_000, caption = "ReelKit")
         assertTrue(result.sticker.length() in 1..512_000)
@@ -211,22 +198,13 @@ class ReelKitEndToEndEnginesTest {
         } finally { db.close(); File(context.filesDir, "stickers/$id").deleteRecursively() }
     }
 
-    @Test fun voiceMergeAndAudiogramHaveRealAudioAndBothAspectRatios() = engine {
+    @Test fun voiceMergePreservesRealAudio() = engine {
         val merged = VoiceToolsEngine.merge(context, fixtures.audio.map(::uri), output("merged.m4a"))
         val audio = inspect(merged)
         assertTrue(audio.hasAudio)
         assertFalse(audio.hasVideo)
         assertTrue("Merged duration ${audio.durationMs}", audio.durationMs in 3_700..4_400)
-        val portraitMovie = AudiogramRenderer.render(context, uri(merged), output("audiogram_916.mp4"), square = false, title = "ReelKit")
-        val pInfo = playable(portraitMovie)
-        assertTrue(pInfo.hasAudio)
-        assertEquals(720, pInfo.width)
-        assertEquals(1280, pInfo.height)
-        val squareMovie = AudiogramRenderer.render(context, uri(merged), output("audiogram_11.mp4"), square = true, theme = 2, title = "Square")
-        val sInfo = playable(squareMovie)
-        assertTrue(sInfo.hasAudio)
-        assertEquals(720, sInfo.width)
-        assertEquals(720, sInfo.height)
+
     }
 
     @Test fun androidKeystoreVaultPreservesEveryByte() {

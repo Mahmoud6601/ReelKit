@@ -97,7 +97,10 @@ data class ProfileBundle(
     val directHighlightId: String? = null,
     val initialSection: ProfileSection = ProfileSection.AVATAR,
     val sessionCookies: String? = null,
+    val isPrivate: Boolean = false,
 )
+
+class ProfileNotFoundException(message: String = "Profile not found") : IllegalStateException(message)
 
 data class ProfileLinkTarget(
     val platform: LinkPlatform,
@@ -189,7 +192,20 @@ object ProfileMediaExtractor {
                     )
                 } else null
             }
-            LinkPlatform.X_TWITTER, LinkPlatform.PINTEREST, LinkPlatform.FACEBOOK -> {
+            LinkPlatform.FACEBOOK -> {
+                val first = segments.firstOrNull()?.lowercase(Locale.ROOT) ?: return null
+                val numericId = if (first == "profile.php") {
+                    uri.query.orEmpty().split('&').firstNotNullOfOrNull { part ->
+                        part.substringAfter("id=", "").takeIf { part.startsWith("id=") && it.matches(Regex("\\d+")) }
+                    }
+                } else if (segments.size >= 3 && first == "people") segments[2].takeIf { it.matches(Regex("\\d+")) } else null
+                if (numericId != null) ProfileLinkTarget(platform, numericId, "https://www.facebook.com/profile.php?id=$numericId")
+                else {
+                    val reserved = setOf("share", "reel", "reels", "watch", "videos", "photo", "posts", "groups", "events", "marketplace", "permalink.php", "story.php", "login", "profile.php", "people")
+                    if (segments.size == 1 && first !in reserved && !uri.host.equals("fb.watch", true)) ProfileLinkTarget(platform, segments[0], url.substringBefore('?')) else null
+                }
+            }
+            LinkPlatform.X_TWITTER, LinkPlatform.PINTEREST -> {
                 val reserved = when (platform) {
                     LinkPlatform.X_TWITTER -> setOf("i", "explore", "home", "search", "hashtag", "status", "statuses", "settings", "intent")
                     LinkPlatform.PINTEREST -> setOf("pin", "search", "ideas", "today", "business", "settings")
@@ -227,7 +243,7 @@ object ProfileMediaExtractor {
             if (trimmed.startsWith("csrftoken=")) trimmed.removePrefix("csrftoken=").trim() else null
         }.orEmpty()
 
-    private fun igApiRequest(url: String, cookies: String, referer: String): Request {
+    internal fun igApiRequest(url: String, cookies: String?, referer: String): Request {
         val csrf = extractCsrfToken(cookies)
         return Request.Builder()
             .url(url)
@@ -235,10 +251,17 @@ object ProfileMediaExtractor {
             .header("Accept", "*/*")
             .header("Accept-Language", "en-US,en;q=0.9")
             .header("x-ig-app-id", "936619743392459")
-            .header("X-CSRFToken", csrf)
+            .header("X-ASBD-ID", "129477")
+            .header("X-IG-WWW-Claim", "0")
+            .header("Sec-Fetch-Dest", "empty")
+            .header("Sec-Fetch-Mode", "cors")
+            .header("Sec-Fetch-Site", "same-origin")
             .header("X-Requested-With", "XMLHttpRequest")
             .header("Referer", referer)
-            .header("Cookie", cookies)
+            .apply {
+                if (!cookies.isNullOrBlank()) header("Cookie", cookies)
+                if (csrf.isNotBlank()) header("X-CSRFToken", csrf)
+            }
             .build()
     }
 
@@ -336,7 +359,8 @@ object ProfileMediaExtractor {
         val userId = (user["id"] as? JsonPrimitive)?.contentOrNull
         val username = (user["username"] as? JsonPrimitive)?.contentOrNull ?: fallbackUsername
         val fullName = (user["full_name"] as? JsonPrimitive)?.contentOrNull?.ifBlank { username } ?: username
-        val avatarRaw = (user["profile_pic_url_hd"] as? JsonPrimitive)?.contentOrNull
+        val avatarRaw = ((user["hd_profile_pic_url_info"] as? JsonObject)?.get("url") as? JsonPrimitive)?.contentOrNull
+            ?: (user["profile_pic_url_hd"] as? JsonPrimitive)?.contentOrNull
             ?: (user["profile_pic_url"] as? JsonPrimitive)?.contentOrNull
         val avatarUrl = avatarRaw?.let { PublicLinkExtractor.normalizeImageUrl(it, allowSmallAvatar = true) }
 
@@ -376,10 +400,15 @@ object ProfileMediaExtractor {
             avatarQualityLabel = if (avatarUrl != null) "HD" else null,
             posts = posts,
             isLoggedIn = !cookies.isNullOrBlank(),
+            isPrivate = (user["is_private"] as? JsonPrimitive)?.booleanOrNull == true,
         )
     }
 
     internal fun parseInstagramPublicEmbedProfile(body: String, fallbackUsername: String): ProfileBundle? {
+        PublicLinkExtractor.jsonCandidates(body).firstNotNullOfOrNull { candidate ->
+            parseInstagramAuthProfileJson(candidate, fallbackUsername, null).second
+                ?.takeIf { it.avatarUrl != null || it.posts.isNotEmpty() }
+        }?.let { return it.copy(storiesRequireLogin = true, highlightsRequireLogin = true) }
         val normalized = body
             .replace("""\\\\/""", "/")
             .replace("""\\\/""", "/")
@@ -390,8 +419,8 @@ object ProfileMediaExtractor {
             .replace("""\u0025""", "%", ignoreCase = true)
             .replace("&amp;", "&")
             .replace("""\"""", "\"")
-        val avatarRaw = Regex(""""profile_pic_url_hd"\s*:\s*"(https?://[^"]+)"""").find(normalized)?.groupValues?.get(1)
-            ?: Regex(""""hd_profile_pic_url_info"\s*:\s*\{[^}]*"url"\s*:\s*"(https?://[^"]+)"""").find(normalized)?.groupValues?.get(1)
+        val avatarRaw = Regex(""""hd_profile_pic_url_info"\s*:\s*\{[^}]*"url"\s*:\s*"(https?://[^"]+)"""").find(normalized)?.groupValues?.get(1)
+            ?: Regex(""""profile_pic_url_hd"\s*:\s*"(https?://[^"]+)"""").find(normalized)?.groupValues?.get(1)
             ?: Regex(""""profile_pic_url"\s*:\s*"(https?://[^"]+)"""").find(normalized)?.groupValues?.get(1)
             ?: metaImage(normalized)
         val avatarUrl = avatarRaw?.let { PublicLinkExtractor.normalizeImageUrl(it, allowSmallAvatar = true) }
@@ -465,6 +494,7 @@ object ProfileMediaExtractor {
             isLoggedIn = false,
             storiesRequireLogin = true,
             highlightsRequireLogin = true,
+            isPrivate = Regex(""""is_private"\s*:\s*(true|false)""").find(normalized)?.groupValues?.get(1) == "true",
         )
     }
 
@@ -495,6 +525,42 @@ object ProfileMediaExtractor {
             storiesRequireLogin = false,
             highlightsRequireLogin = false,
         )
+    }
+
+    internal fun parseTikTokEmbedConnectState(
+        htmlOrJson: String,
+        fallbackUsername: String,
+    ): Pair<List<SelectableMediaItem>, Pair<String?, String?>> {
+        val raw = Regex(
+            """<script\b[^>]*\bid=["']__FRONTITY_CONNECT_STATE__["'][^>]*>(.*?)</script>""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL),
+        ).find(htmlOrJson)?.groupValues?.get(1) ?: htmlOrJson
+        val root = runCatching { json.parseToJsonElement(raw) }.getOrNull() ?: return emptyList<SelectableMediaItem>() to (null to null)
+        val posts = collectObjects(root, "videoList").mapNotNull { video ->
+            val id = (video["id"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val author = (video["authorUniqueId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: fallbackUsername
+            val safeCover = listOf("coverUrl", "originCoverUrl", "dynamicCoverUrl").firstNotNullOfOrNull { key ->
+                (video[key] as? JsonPrimitive)?.contentOrNull?.let { PublicLinkExtractor.normalizeImageUrl(it, true) }
+            } ?: return@mapNotNull null
+            val safePlayAddr = (video["playAddr"] as? JsonPrimitive)?.contentOrNull?.let { PublicLinkExtractor.normalizeVideoUrl(it) }
+            val w = (video["width"] as? JsonPrimitive)?.intOrNull ?: 0
+            val h = (video["height"] as? JsonPrimitive)?.intOrNull ?: 0
+            SelectableMediaItem(
+                id = id,
+                mediaUrl = safePlayAddr ?: safeCover,
+                thumbnailUrl = safeCover,
+                mediaKind = ExtractedMediaKind.VIDEO,
+                qualityLabel = PublicLinkExtractor.qualityLabelFor(w, h) ?: "HD",
+                postUrl = "https://www.tiktok.com/@$author/video/$id",
+                needsPostExtraction = true,
+                referer = "https://www.tiktok.com/",
+                userAgent = PublicLinkExtractor.DESKTOP_UA,
+            )
+        }.distinctBy { it.id }
+        val userInfo = findKeyObject(root, "userInfo")
+        val avatar = userInfo?.let { info -> findFirstString(info, "avatarLarger") ?: findFirstString(info, "avatarUrl") }
+            ?.let { PublicLinkExtractor.normalizeImageUrl(it, true) }
+        return posts to (avatar to userInfo?.let { findFirstString(it, "nickname") })
     }
 
     private fun findKeyObject(element: JsonElement?, key: String): JsonObject? = when (element) {
@@ -541,6 +607,16 @@ object ProfileMediaExtractor {
         return patterns.firstNotNullOfOrNull { pattern -> pattern.find(normalized)?.groupValues?.get(1)?.let { PublicLinkExtractor.normalizeImageUrl(it, true) } }
     }
 
+    private fun metaValue(body: String, property: String): String? {
+        val escaped = Regex.escape(property)
+        val patterns = listOf(
+            Regex("""<meta\b[^>]+(?:property|name)=["']$escaped["'][^>]+content=["']([^"']*)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta\b[^>]+content=["']([^"']*)["'][^>]+(?:property|name)=["']$escaped["']""", RegexOption.IGNORE_CASE),
+        )
+        return patterns.firstNotNullOfOrNull { it.find(body)?.groupValues?.get(1) }
+            ?.let { android.text.Html.fromHtml(it, android.text.Html.FROM_HTML_MODE_LEGACY).toString() }
+    }
+
     private fun collectObjects(root: JsonElement, key: String): List<JsonObject> = when (root) {
         is JsonObject -> (root[key] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty() + root.values.flatMap { collectObjects(it, key) }
         is JsonArray -> root.flatMap { collectObjects(it, key) }
@@ -554,16 +630,32 @@ object ProfileMediaExtractor {
         else -> emptyList()
     }
 
-    private fun videoItem(obj: JsonObject, platform: LinkPlatform): SelectableMediaItem? {
-        val best = PublicLinkExtractor.parseTikTokBestVideo(obj.toString())
-        val url = (findFirstString(obj, "hdplay") ?: findFirstString(obj, "play"))?.let { PublicLinkExtractor.normalizeVideoUrl(it) } ?: best?.first ?: return null
-        val id = findFirstString(obj, "video_id") ?: findFirstString(obj, "id") ?: url.hashCode().toString()
-        val cover = findFirstString(obj, "cover") ?: url
-        return SelectableMediaItem(id, url, cover, ExtractedMediaKind.VIDEO, qualityLabel = best?.second ?: "HD", referer = "https://www.tiktok.com/")
+    private fun tikTokNativeVideo(obj: JsonObject, fallbackUsername: String): SelectableMediaItem? {
+        val best = PublicLinkExtractor.parseTikTokBestVideo(obj.toString()) ?: return null
+        val url = best.first
+        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull ?: return null
+        val author = (findKeyObject(obj, "author")?.get("uniqueId") as? JsonPrimitive)?.contentOrNull ?: fallbackUsername
+        val cover = findFirstString(obj, "cover")?.let { PublicLinkExtractor.normalizeImageUrl(it, true) } ?: url
+        return SelectableMediaItem(id, url, cover, ExtractedMediaKind.VIDEO, qualityLabel = best.second ?: "HD",
+            postUrl = "https://www.tiktok.com/@$author/video/$id", needsPostExtraction = true,
+            referer = "https://www.tiktok.com/", userAgent = PublicLinkExtractor.DESKTOP_UA)
     }
 
     private fun extractPublicProfile(target: ProfileLinkTarget): ProfileBundle {
         val user = java.net.URLEncoder.encode(target.username, "UTF-8")
+        if (target.platform == LinkPlatform.FACEBOOK) {
+            for (ua in listOf("Twitterbot/1.0", "facebookexternalhit/1.1", PublicLinkExtractor.MOBILE_UA)) {
+                val body = runCatching {
+                    val request = Request.Builder().url(target.canonicalUrl).header("User-Agent", ua).build()
+                    client.newCall(request).execute().use { response ->
+                        if (response.code != 200) "" else response.body?.string().orEmpty()
+                    }
+                }.getOrDefault("")
+                val avatar = metaValue(body, "og:image")?.let { PublicLinkExtractor.normalizeImageUrl(it, true) } ?: continue
+                return ProfileBundle(target.platform, target.username, metaValue(body, "og:title")?.takeIf { it.isNotBlank() } ?: target.username, avatar)
+            }
+            throw ProfileNotFoundException()
+        }
         if (target.platform == LinkPlatform.REDDIT) {
             val root = json.parseToJsonElement(fetchText("https://www.reddit.com/user/$user/about.json"))
             val avatar = (findFirstString(root, "snoovatar_img")?.takeIf { it.isNotBlank() } ?: findFirstString(root, "icon_img"))?.substringBefore('?')?.let { PublicLinkExtractor.normalizeImageUrl(it, true) }
@@ -584,10 +676,6 @@ object ProfileMediaExtractor {
         var avatar = root?.let { findFirstString(it, "profile_image_url") ?: findFirstString(it, "profile_image_url_https") } ?: metaImage(body)
         if (target.platform == LinkPlatform.X_TWITTER) avatar = avatar?.replace(Regex("_(normal|bigger|400x400)(?=\\.)"), "")
         if (target.platform == LinkPlatform.PINTEREST) avatar = avatar?.replace(Regex("/\\d+x(?:\\d+)?/"), "/originals/")
-        if (avatar == null && target.platform == LinkPlatform.FACEBOOK) {
-            val normalized = PublicLinkExtractor.unescapeBody(body)
-            avatar = Regex(""""profilePicLarge"\s*:\s*(?:\{[^}]*"(?:uri|url)"\s*:\s*)?"([^"]+)"""").find(normalized)?.groupValues?.get(1)
-        }
         val posts = if (target.platform == LinkPlatform.PINTEREST) {
             PublicLinkExtractor.jsonCandidates(body).mapNotNull { runCatching { json.parseToJsonElement(it) }.getOrNull() }.flatMap(::pinObjects).mapIndexedNotNull { idx, pin ->
                 val video = PublicLinkExtractor.parsePinterestHtmlOrJson(pin.toString())
@@ -630,80 +718,129 @@ object ProfileMediaExtractor {
                         )
                     }
 
-                    val cookies = sessionCookies.orEmpty()
-                    val infoReq = igApiRequest(
-                        "https://www.instagram.com/api/v1/users/web_profile_info/?username=${Uri.encode(target.username)}",
-                        cookies,
-                        target.canonicalUrl,
-                    )
-                    val infoPair = runCatching {
-                        client.newCall(infoReq).execute().use { resp ->
-                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                            parseInstagramAuthProfileJson(resp.body?.string().orEmpty(), target.username, sessionCookies)
-                        }
-                    }.getOrNull()
-
-                    val userId = infoPair?.first
-                    val baseBundle = infoPair?.second
-                    if (baseBundle != null && userId != null) {
-                        val stories = if (!hasSession) emptyList() else runCatching {
-                            val stReq = igApiRequest(
-                                "https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$userId",
-                                cookies,
-                                target.canonicalUrl,
-                            )
-                            client.newCall(stReq).execute().use { r ->
-                                if (!r.isSuccessful) emptyList()
-                                else parseInstagramReelItems(json.parseToJsonElement(r.body?.string().orEmpty()), sessionCookies)
-                            }
-                        }.getOrDefault(emptyList())
-
-                        val highlights = if (!hasSession) emptyList() else runCatching {
-                            val hlReq = igApiRequest(
-                                "https://www.instagram.com/api/v1/highlights/$userId/highlights_tray/",
-                                cookies,
-                                target.canonicalUrl,
-                            )
-                            client.newCall(hlReq).execute().use { r ->
-                                if (!r.isSuccessful) emptyList()
-                                else parseInstagramHighlightsTray(json.parseToJsonElement(r.body?.string().orEmpty()))
-                            }
-                        }.getOrDefault(emptyList())
-
-                        return@runCatching baseBundle.copy(
-                            stories = stories,
-                            highlights = highlights,
-                            storiesRequireLogin = !hasSession,
-                            highlightsRequireLogin = !hasSession,
-                            initialSection = target.initialSection,
-                            sessionCookies = sessionCookies,
-                        )
-                    }
-
-                    val main = runCatching {
-                        val body = fetchText(target.canonicalUrl)
-                        val parsed = parseInstagramPublicEmbedProfile(body, target.username)
-                        val avatar = parsed?.avatarUrl ?: metaImage(body)
-                        parsed?.copy(avatarUrl = avatar, storiesRequireLogin = !hasSession, highlightsRequireLogin = !hasSession, initialSection = target.initialSection)
-                    }.getOrNull()
-                    if (main?.avatarUrl != null) return@runCatching main
-                    // Public embed profile fallback (no login needed for avatar + public posts)
-                    val embedReq = Request.Builder()
-                        .url("https://www.instagram.com/${Uri.encode(target.username)}/embed/")
-                        .header("User-Agent", PublicLinkExtractor.DESKTOP_UA)
-                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                    val jar = InMemoryCookieJar()
+                    val localClient = client.newBuilder().cookieJar(jar).build()
+                    val profileUrl = "https://www.instagram.com/${Uri.encode(target.username)}/"
+                    val apiUrl = "https://www.instagram.com/api/v1/users/web_profile_info/?username=${Uri.encode(target.username)}"
+                    fun documentRequest(url: String, ua: String = PublicLinkExtractor.DESKTOP_UA) = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", ua)
+                        .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
                         .header("Accept-Language", "en-US,en;q=0.9")
                         .header("Sec-Fetch-Dest", "document")
                         .header("Sec-Fetch-Mode", "navigate")
                         .header("Sec-Fetch-Site", "none")
                         .build()
-                    val publicBundle = client.newCall(embedReq).execute().use { resp ->
-                        if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                        parseInstagramPublicEmbedProfile(resp.body?.string().orEmpty(), target.username)
-                            ?: error("Could not load public profile")
+                    fun load(request: Request): String = localClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) error("HTTP ${response.code}")
+                        response.body?.string().orEmpty()
                     }
-                    publicBundle.copy(
+                    fun apiProfile(): Pair<String?, ProfileBundle?> = parseInstagramAuthProfileJson(
+                        load(igApiRequest(apiUrl, sessionCookies ?: jar.cookieHeaderFor(apiUrl, profileUrl), profileUrl)),
+                        target.username,
+                        sessionCookies,
+                    )
+                    // Tier 1: direct profile API, then a fresh browser-cookie session if needed.
+                    var infoPair = runCatching { apiProfile() }.getOrNull()
+                    var documentBody: String? = null
+                    if (infoPair?.second?.let { it.avatarUrl != null || it.posts.isNotEmpty() } != true) {
+                        documentBody = runCatching { load(documentRequest(profileUrl)) }.getOrNull()
+                        infoPair = runCatching { apiProfile() }.getOrNull() ?: infoPair
+                    }
+                    var userId = infoPair?.first
+                    var bundle = infoPair?.second ?: ProfileBundle(target.platform, target.username, target.username, null)
+                    fun avatarRank(url: String?): Int = when {
+                        url == null -> 0
+                        url.contains("s150x150", true) -> 150
+                        url.contains("s320x320", true) -> 320
+                        else -> 1000
+                    }
+                    fun needsHdAvatar() = bundle.avatarUrl == null || listOf("s150x150", "s320x320").any { bundle.avatarUrl.orEmpty().contains(it, true) }
+                    fun merge(candidate: ProfileBundle?) {
+                        if (candidate == null) return
+                        val upgradeAvatar = avatarRank(candidate.avatarUrl) > avatarRank(bundle.avatarUrl)
+                        bundle = bundle.copy(
+                            displayName = candidate.displayName.takeIf { it.isNotBlank() && it != target.username } ?: bundle.displayName,
+                            avatarUrl = if (upgradeAvatar) candidate.avatarUrl else bundle.avatarUrl,
+                            avatarQualityLabel = if (upgradeAvatar) candidate.avatarQualityLabel else bundle.avatarQualityLabel,
+                            posts = (bundle.posts + candidate.posts).distinctBy { it.id },
+                            isPrivate = bundle.isPrivate || candidate.isPrivate,
+                        )
+                    }
+                    // Tier 2: browser document metadata and the mobile user-info HD variants.
+                    if (needsHdAvatar()) {
+                        val body = documentBody ?: runCatching { load(documentRequest(profileUrl)) }.getOrDefault("")
+                        val normalized = PublicLinkExtractor.unescapeBody(body)
+                        userId = userId ?: Regex(""""(?:profile_id|user_id)"\s*:\s*"(\d+)"""").find(normalized)?.groupValues?.get(1)
+                        val privateFlag = Regex(""""is_private"\s*:\s*(true|false)""").find(normalized)?.groupValues?.get(1) == "true"
+                        val title = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                            .find(body)?.groupValues?.get(1)?.let { android.text.Html.fromHtml(it, android.text.Html.FROM_HTML_MODE_LEGACY).toString() }
+                        merge(parseInstagramPublicEmbedProfile(body, target.username))
+                        merge(ProfileBundle(target.platform, target.username, title ?: target.username, metaImage(body), isPrivate = privateFlag))
+                        if (userId != null && needsHdAvatar()) {
+                            runCatching {
+                                val mobileRequest = igApiRequest("https://i.instagram.com/api/v1/users/$userId/info/", sessionCookies, profileUrl)
+                                    .newBuilder()
+                                    .header("User-Agent", "Instagram 275.0.0.27.98 Android (33/13; 420dpi; 1080x2400; Google; Pixel 7; panther; panther; en_US; 458229237)")
+                                    .build()
+                                val root = json.parseToJsonElement(load(mobileRequest))
+                                val user = findKeyObject(root, "user") ?: return@runCatching
+                                val hd = ((user["hd_profile_pic_url_info"] as? JsonObject)?.get("url") as? JsonPrimitive)?.contentOrNull
+                                    ?: pickHighestCandidateUrl(user["hd_profile_pic_versions"] as? JsonArray).first
+                                    ?: (user["profile_pic_url_hd"] as? JsonPrimitive)?.contentOrNull
+                                val avatar = hd?.let { PublicLinkExtractor.normalizeImageUrl(it, true) }
+                                merge(ProfileBundle(target.platform, target.username, (user["full_name"] as? JsonPrimitive)?.contentOrNull ?: target.username,
+                                    avatar, avatarQualityLabel = if (avatar != null) "HD" else null,
+                                    isPrivate = (user["is_private"] as? JsonPrimitive)?.booleanOrNull == true))
+                            }
+                        }
+                    }
+                    // Tier 3: only accept the Threads avatar when canonical metadata matches this username.
+                    if (needsHdAvatar()) {
+                        runCatching {
+                            val body = load(documentRequest("https://www.threads.net/@${Uri.encode(target.username)}", "Twitterbot/1.0"))
+                            val canonicalTags = Regex("""<link\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(body)
+                                .mapNotNull { match ->
+                                    if (!Regex("""\brel=["']canonical["']""", RegexOption.IGNORE_CASE).containsMatchIn(match.value)) null
+                                    else Regex("""\bhref=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(match.value)?.groupValues?.get(1)
+                                }.toList()
+                            val matchesUser = (listOfNotNull(metaValue(body, "og:url")) + canonicalTags).any { raw ->
+                                val canonical = runCatching { URI(raw) }.getOrNull()
+                                canonical?.host?.lowercase(Locale.ROOT) in setOf("threads.net", "www.threads.net") &&
+                                    canonical?.path?.trim('/')?.equals("@${target.username}", true) == true
+                            }
+                            if (matchesUser) {
+                                val avatar = metaImage(body)
+                                merge(ProfileBundle(target.platform, target.username, target.username, avatar, avatarQualityLabel = if (avatar != null) "HD" else null))
+                            }
+                        }
+                    }
+                    // Tier 4: public embed and crawler metadata can still recover a usable avatar or public posts.
+                    if (needsHdAvatar() || (bundle.posts.isEmpty() && !bundle.isPrivate)) {
+                        for ((fallbackUrl, ua) in listOf("${profileUrl}embed/" to PublicLinkExtractor.DESKTOP_UA, profileUrl to "Twitterbot/1.0")) {
+                            runCatching {
+                                val body = load(documentRequest(fallbackUrl, ua))
+                                merge(parseInstagramPublicEmbedProfile(body, target.username))
+                                merge(ProfileBundle(target.platform, target.username, metaValue(body, "og:title") ?: target.username, metaImage(body)))
+                            }
+                        }
+                    }
+                    if (bundle.avatarUrl == null && bundle.posts.isEmpty()) throw ProfileNotFoundException()
+                    val cookies = sessionCookies ?: jar.cookieHeaderFor(apiUrl, profileUrl)
+                    val stories = if (!hasSession || userId == null) emptyList() else runCatching {
+                        val body = load(igApiRequest("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$userId", cookies, profileUrl))
+                        parseInstagramReelItems(json.parseToJsonElement(body), sessionCookies)
+                    }.getOrDefault(emptyList())
+                    val highlights = if (!hasSession || userId == null) emptyList() else runCatching {
+                        val body = load(igApiRequest("https://www.instagram.com/api/v1/highlights/$userId/highlights_tray/", cookies, profileUrl))
+                        parseInstagramHighlightsTray(json.parseToJsonElement(body))
+                    }.getOrDefault(emptyList())
+                    bundle.copy(
+                        stories = stories,
+                        highlights = highlights,
                         isLoggedIn = hasSession,
+                        storiesRequireLogin = !hasSession,
+                        highlightsRequireLogin = !hasSession,
                         directHighlightId = target.directHighlightId,
                         initialSection = target.initialSection,
                         sessionCookies = sessionCookies,
@@ -719,18 +856,21 @@ object ProfileMediaExtractor {
                     val body = runCatching { client.newCall(req).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
                     val base = parseTikTokProfileHtml(body, target.username) ?: ProfileBundle(target.platform, target.username, target.username, null)
                     val native = PublicLinkExtractor.jsonCandidates(body).mapNotNull { runCatching { json.parseToJsonElement(it) }.getOrNull() }
-                        .flatMap { collectObjects(it, "itemList") }.mapNotNull { videoItem(it, target.platform) }
-                    var fallbackRoot: JsonElement? = null
-                    val posts = native.ifEmpty {
-                        runCatching {
-                            val root = json.parseToJsonElement(fetchText("https://www.tikwm.com/api/user/posts?unique_id=${Uri.encode(target.username)}&count=18&hd=1"))
-                            fallbackRoot = root
-                            collectObjects(root, "videos").mapNotNull { videoItem(it, target.platform) }
-                        }.getOrDefault(emptyList())
-                    }
-                    val fallbackAvatar = fallbackRoot?.let { findFirstString(it, "avatarLarger") ?: findFirstString(it, "avatar") }?.let { PublicLinkExtractor.normalizeImageUrl(it, true) }
-                    val fallbackName = fallbackRoot?.let { findFirstString(it, "nickname") }
-                    base.copy(posts = posts, avatarUrl = base.avatarUrl ?: fallbackAvatar, displayName = if (base.displayName == target.username) fallbackName ?: base.displayName else base.displayName)
+                        .flatMap { collectObjects(it, "itemList") }.mapNotNull { tikTokNativeVideo(it, target.username) }
+                    val (embedPosts, embedUser) = runCatching {
+                        val embedRequest = Request.Builder()
+                            .url("https://www.tiktok.com/embed/@${Uri.encode(target.username)}")
+                            .header("User-Agent", PublicLinkExtractor.DESKTOP_UA)
+                            .header("Referer", "https://www.tiktok.com/")
+                            .build()
+                        client.newCall(embedRequest).execute().use { response ->
+                            if (!response.isSuccessful) error("HTTP ${response.code}")
+                            parseTikTokEmbedConnectState(response.body?.string().orEmpty(), target.username)
+                        }
+                    }.getOrDefault(emptyList<SelectableMediaItem>() to (null to null))
+                    val posts = (native + embedPosts).distinctBy { it.id }
+                    base.copy(posts = posts, avatarUrl = base.avatarUrl ?: embedUser.first,
+                        displayName = if (base.displayName == target.username) embedUser.second?.takeIf { it.isNotBlank() } ?: base.displayName else base.displayName)
                 }
                 LinkPlatform.X_TWITTER, LinkPlatform.REDDIT, LinkPlatform.PINTEREST, LinkPlatform.FACEBOOK -> extractPublicProfile(target)
                 else -> error("Unsupported profile URL")

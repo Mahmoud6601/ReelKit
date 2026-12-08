@@ -94,7 +94,6 @@ class ReelKitNavigationUiTest {
             ReelKitRoute.AudioExtractor to R.string.audio_extractor,
             ReelKitRoute.VerticalBlur to R.string.vertical_blur,
             ReelKitRoute.QuickEdit to R.string.quick_edit,
-            ReelKitRoute.FrameGrabber to R.string.frame_grabber,
             ReelKitRoute.StatusSplitter to R.string.status_splitter,
             ReelKitRoute.StatusSaver to R.string.status_saver,
             ReelKitRoute.StickerMaker to R.string.sticker_maker,

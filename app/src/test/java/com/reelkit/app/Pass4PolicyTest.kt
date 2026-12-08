@@ -56,7 +56,7 @@ class Pass4PolicyTest {
     @Test fun workingSpaceUsesRouteSpecificEstimates() {
         val mib = 1024L * 1024
         val large = 1200 * mib
-        assertEquals(16 * mib, requiredWorkingSpaceBytes(ReelKitRoute.FrameGrabber, large))
+        assertEquals(16 * mib + 100L, requiredWorkingSpaceBytes(ReelKitRoute.QuickEdit, 100L))
         assertEquals(32 * mib, requiredWorkingSpaceBytes(ReelKitRoute.AudioExtractor, large))
         assertEquals(100L, requiredWorkingSpaceBytes(ReelKitRoute.AudioExtractor, 100L))
         assertEquals(1L, requiredWorkingSpaceBytes(ReelKitRoute.AudioExtractor, -1L))

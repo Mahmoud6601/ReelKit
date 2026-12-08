@@ -24,7 +24,3 @@ fun VerticalBlurScreen(container: AppContainer, initialUri: Uri?, onBack: () -> 
 @Composable
 fun QuickEditScreen(container: AppContainer, initialUri: Uri?, onBack: () -> Unit) =
     StudioToolScreen(ReelKitRoute.QuickEdit, container, initialUri, onBack)
-
-@Composable
-fun FrameGrabberScreen(container: AppContainer, initialUri: Uri?, onBack: () -> Unit) =
-    StudioToolScreen(ReelKitRoute.FrameGrabber, container, initialUri, onBack)

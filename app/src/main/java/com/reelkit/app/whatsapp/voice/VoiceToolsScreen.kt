@@ -1,7 +1,5 @@
 package com.reelkit.app.whatsapp.voice
 
-import com.reelkit.app.ads.findActivity
-import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,9 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -33,18 +29,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +64,7 @@ import com.reelkit.app.media.rememberMediaSavePermissionGate
 import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioCard
-import com.reelkit.app.ui.components.StudioChoiceChip
+import com.reelkit.app.ui.components.formatUserFacingError
 import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.ToolEmptyHeroCard
 import com.reelkit.app.ui.components.VideoPlayerCard
@@ -81,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesRepository, initialMergeUris: List<Uri> = emptyList(), onConsumeMergeUris: () -> Unit = {}, onBack: () -> Unit = {}) {
     val context = LocalContext.current
@@ -93,14 +87,9 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
     var input by remember { mutableStateOf(initialUri) }
     var selectedAudio by remember { mutableStateOf(listOf<Uri>()) }
     var result by remember { mutableStateOf<File?>(null) }
-    var isVideo by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    var theme by remember { mutableIntStateOf(0) }
-    var square by remember { mutableStateOf(false) }
-    var audiogramTitle by remember { mutableStateOf("") }
     var mp3 by remember { mutableStateOf(false) }
-    val unlocked by preferences.preferences.collectAsState(initial = null)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { if (it != null) { input = it; result = null; message = null } }
     LaunchedEffect(initialMergeUris) {
         if (initialMergeUris.size >= 2) {
@@ -141,7 +130,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                 selectedTabIndex = tab,
                 containerColor = MaterialTheme.colorScheme.surface,
             ) {
-                listOf(R.string.convert, R.string.merge, R.string.audiogram_tab).forEachIndexed { index, label ->
+                listOf(R.string.convert, R.string.merge).forEachIndexed { index, label ->
                     Tab(
                         selected = tab == index,
                         onClick = { tab = index; result = null; message = null },
@@ -213,8 +202,8 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                         runCatching {
                                             val ext = if (mp3) "mp3" else "m4a"
                                             VoiceToolsEngine.convert(context, input!!, File(File(context.cacheDir, "voice_tmp").apply { mkdirs() }, "voice_${System.currentTimeMillis()}.$ext"), mp3)
-                                        }.onSuccess { result = it; isVideo = false }
-                                            .onFailure { message = it.message }
+                                        }.onSuccess { result = it }
+                                            .onFailure { message = formatUserFacingError(context, it.message, it) }
                                         busy = false
                                     }
                                 },
@@ -280,122 +269,8 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                         message = null
                                         runCatching {
                                             VoiceToolsEngine.merge(context, selectedAudio, File(File(context.cacheDir, "voice_tmp").apply { mkdirs() }, "merged_${System.currentTimeMillis()}.m4a"))
-                                        }.onSuccess { result = it; isVideo = false }
-                                            .onFailure { message = it.message }
-                                        busy = false
-                                    }
-                                },
-                            )
-                        }
-                    }
-                    else -> {
-                        if (input == null) {
-                            ToolEmptyHeroCard(
-                                icon = Icons.Rounded.GraphicEq,
-                                accent = ReelKitPalette.coral,
-                                headline = stringResource(R.string.tool_hero_choose_audio),
-                                subtitle = stringResource(R.string.voice_tools_sub),
-                                primaryLabel = stringResource(R.string.choose_audio),
-                                onPrimaryClick = { picker.launch(audioMimeTypes) },
-                            )
-                        } else {
-                            OutlinedButton(
-                                onClick = { picker.launch(audioMimeTypes) },
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                            ) {
-                                Text(stringResource(R.string.choose_audio))
-                            }
-                            StudioCard {
-                                OutlinedTextField(
-                                    value = audiogramTitle,
-                                    onValueChange = { audiogramTitle = it },
-                                    label = { Text(stringResource(R.string.audiogram_title_hint)) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                Text(stringResource(R.string.audiogram_format), style = MaterialTheme.typography.titleSmall)
-                                Spacer(Modifier.height(6.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    StudioChoiceChip(!square, { square = false }, stringResource(R.string.format_vertical_9_16))
-                                    StudioChoiceChip(square, { square = true }, stringResource(R.string.format_square_1_1))
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Text(stringResource(R.string.audiogram_theme), style = MaterialTheme.typography.titleSmall)
-                                Spacer(Modifier.height(6.dp))
-                                AudiogramRenderer.themes.forEachIndexed { index, name ->
-                                    val isUnlocked = index < 3 || name in (unlocked?.unlockedAudiogramThemes ?: emptySet())
-                                    OutlinedButton(
-                                        onClick = {
-                                            if (isUnlocked) {
-                                                theme = index
-                                            } else {
-                                                val activity = context.findActivity()
-                                                if (activity != null) {
-                                                    AdManager.showRewardedAd(
-                                                        activity = activity,
-                                                        onReward = {
-                                                            scope.launch { preferences.unlockAudiogramTheme(name) }
-                                                            theme = index
-                                                        },
-                                                        onDismissedWithoutReward = {
-                                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.reward_watch_full)) }
-                                                        },
-                                                        onUnavailable = {
-                                                            scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.reward_unavailable)) }
-                                                        },
-                                                    )
-                                                } else {
-                                                    scope.launch { snackbarHostState.showSnackbar(context.getString(R.string.reward_unavailable)) }
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        ) {
-                                            if (theme == index) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Check,
-                                                    contentDescription = stringResource(R.string.selected_theme),
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            } else if (!isUnlocked) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Lock,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                            Text(
-                                                if (isUnlocked) name
-                                                else "$name · ${context.getString(R.string.unlock_theme)}",
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                }
-                            }
-                            StudioPrimaryButton(
-                                text = stringResource(R.string.create_audiogram),
-                                enabled = !busy,
-                                onClick = {
-                                    scope.launch {
-                                        busy = true
-                                        message = null
-                                        runCatching {
-                                            AudiogramRenderer.render(
-                                                context,
-                                                input!!,
-                                                File(File(context.cacheDir, "voice_tmp").apply { mkdirs() }, "audiogram_${System.currentTimeMillis()}.mp4"),
-                                                square = square,
-                                                theme = theme,
-                                                title = audiogramTitle.ifBlank { "ReelKit" },
-                                            )
-                                        }.onSuccess { result = it; isVideo = true }
-                                            .onFailure { message = it.message }
+                                        }.onSuccess { result = it }
+                                            .onFailure { message = formatUserFacingError(context, it.message, it) }
                                         busy = false
                                     }
                                 },
@@ -419,7 +294,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                                 MediaStoreSaver.save(
                                                     context,
                                                     file,
-                                                    if (isVideo) SavedMediaKind.VIDEO else SavedMediaKind.AUDIO,
+                                                    SavedMediaKind.AUDIO,
                                                     "voice_tools",
                                                     durationMs = meta?.info?.durationMs,
                                                     width = meta?.info?.width,
@@ -427,8 +302,8 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                                 )
                                             }
                                             AdManager.maybeShowInterstitial(context)
-                                            snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
-                                        }.onFailure { message = it.message }
+                                            snackbarHostState.showSnackbar(context.getString(R.string.saved_to_music))
+                                        }.onFailure { message = formatUserFacingError(context, it.message, it) }
                                     }
                                 }
                             },
@@ -442,7 +317,7 @@ fun VoiceToolsScreen(initialUri: Uri? = null, preferences: UserPreferencesReposi
                                         MediaStoreSaver.shareFile(
                                             context,
                                             shareUri,
-                                            if (isVideo) "video/mp4" else "audio/*",
+                                            "audio/*",
                                         )
                                     }
                                 }

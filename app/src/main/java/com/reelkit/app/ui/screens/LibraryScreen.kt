@@ -116,6 +116,7 @@ import com.reelkit.app.ui.components.rememberVideoImageLoader
 import com.reelkit.app.ui.components.shareMimeForType
 import com.reelkit.app.ui.theme.ReelKitPalette
 import com.reelkit.app.vault.VaultCrypto
+import com.reelkit.app.vault.VaultThumbnails
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -541,10 +542,20 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                                 ?: error(context.getString(R.string.read_media_failed))).use { src ->
                                                 VaultCrypto.encrypt(src, output, context = context)
                                             }
+                                            if (item.mediaType != MediaType.AUDIO) {
+                                                if (existingFile != null) {
+                                                    VaultThumbnails.generateThumbnail(context, existingFile, output, item.mediaType == MediaType.VIDEO)
+                                                } else {
+                                                    VaultThumbnails.generateThumbnail(context, sourceUri, output, item.mediaType == MediaType.VIDEO)
+                                                }
+                                            }
                                         }
                                     }
                                 } catch (t: Throwable) {
-                                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { output.delete() }
+                                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                                        output.delete()
+                                        VaultThumbnails.thumbFileFor(context.filesDir, output).delete()
+                                    }
                                     throw t
                                 }
                                 try {
@@ -552,7 +563,10 @@ fun LibraryScreen(container: AppContainer, onOpenTool: (String, Uri) -> Unit = {
                                         item.copy(filePath = output.absolutePath, uriString = Uri.fromFile(output).toString(), isInVault = true),
                                     )
                                 } catch (t: Throwable) {
-                                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { output.delete() }
+                                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) {
+                                        output.delete()
+                                        VaultThumbnails.thumbFileFor(context.filesDir, output).delete()
+                                    }
                                     throw t
                                 }
                                 withContext(Dispatchers.IO) { item.filePath?.let(::File)?.takeIf { it.isFile }?.delete() }
@@ -696,7 +710,6 @@ internal fun toolsForLibraryMediaType(type: MediaType): List<Pair<String, Int>> 
         "tool/audio-extractor" to R.string.audio_extractor,
         "tool/vertical-blur" to R.string.vertical_blur,
         "tool/quick-edit" to R.string.quick_edit,
-        "tool/frame-grabber" to R.string.frame_grabber,
         "tool/sticker-maker" to R.string.sticker_maker,
     )
     MediaType.AUDIO -> listOf(

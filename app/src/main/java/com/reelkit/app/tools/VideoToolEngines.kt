@@ -1,7 +1,6 @@
 package com.reelkit.app.tools
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -15,7 +14,7 @@ import android.os.SystemClock
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.SonicAudioProcessor
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.SpeedChangeEffect
@@ -24,11 +23,13 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.reelkit.app.links.FastMp4Muxer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -36,7 +37,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeoutException
@@ -337,72 +337,6 @@ object CompressionCalculator {
     }
 }
 
-object FrameGrabberEngine {
-    private const val MAX_EDGE_PX = 4096
-
-    fun capture(context: Context, uri: Uri, positionMs: Long, png: Boolean, destination: File? = null): File {
-        val retriever = MediaMetadataRetriever()
-        var bitmap: Bitmap? = null
-        var rotated: Bitmap? = null
-        var scaled: Bitmap? = null
-        return try {
-            retriever.setDataSource(context, uri)
-            val rawW = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-            val rawH = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-            val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            val timeUs = positionMs.coerceAtLeast(0L) * 1000L
-            val orientedW = if (rotation == 90 || rotation == 270) rawH else rawW
-            val orientedH = if (rotation == 90 || rotation == 270) rawW else rawH
-
-            bitmap = if (android.os.Build.VERSION.SDK_INT >= 27 && orientedW > 0 && orientedH > 0) {
-                val (targetW, targetH) = scaledDimensions(orientedW, orientedH, MAX_EDGE_PX)
-                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST, targetW, targetH)
-            } else {
-                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-            } ?: error("Unable to capture frame")
-
-            var active = bitmap
-            // Some decoders return un-rotated raw dimensions; apply rotation only if orientation still differs from metadata.
-            if (rotation in listOf(90, 180, 270) && orientedW > 0 && orientedH > 0 &&
-                (orientedW > orientedH) != (active.width > active.height)
-            ) {
-                val matrix = android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }
-                rotated = Bitmap.createBitmap(active, 0, 0, active.width, active.height, matrix, true)
-                active = rotated
-            }
-            val longest = maxOf(active.width, active.height)
-            if (longest > MAX_EDGE_PX) {
-                val (dstW, dstH) = scaledDimensions(active.width, active.height, MAX_EDGE_PX)
-                scaled = Bitmap.createScaledBitmap(active, dstW, dstH, true)
-                active = scaled
-            }
-
-            val file = destination ?: File(context.cacheDir, "frame_${System.currentTimeMillis()}.${if (png) "png" else "jpg"}")
-            file.parentFile?.mkdirs()
-            val encodedOk = FileOutputStream(file).use {
-                active.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 96, it)
-            }
-            if (!encodedOk || !file.isFile || file.length() <= 0L) {
-                file.delete()
-                error("Failed to encode frame")
-            }
-            file
-        } finally {
-            scaled?.recycle()
-            if (rotated != null && rotated !== scaled) rotated.recycle()
-            if (bitmap != null && bitmap !== rotated && bitmap !== scaled) bitmap.recycle()
-            retriever.release()
-        }
-    }
-
-    private fun scaledDimensions(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
-        val longest = maxOf(width, height)
-        if (longest <= maxEdge) return width to height
-        val scale = maxEdge.toDouble() / longest.toDouble()
-        return ((width * scale).toInt().coerceAtLeast(1)) to ((height * scale).toInt().coerceAtLeast(1))
-    }
-}
-
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object Media3Export {
     internal fun startProgressPolling(
@@ -482,23 +416,24 @@ object Media3Export {
                     }
                 }
             })
-            if (videoBitrate != null || audioBitrate != null) {
-                val encoderBuilder = DefaultEncoderFactory.Builder(context).setEnableFallback(true)
-                if (videoBitrate != null) {
-                    val vBuilder = VideoEncoderSettings.Builder()
-                        .setBitrate(videoBitrate)
-                        .setiFrameIntervalSeconds(2.5f)
-                    if (preferCbr) {
-                        vBuilder.setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
-                    }
-                    encoderBuilder.setRequestedVideoEncoderSettings(vBuilder.build())
+            val encoderBuilder = DefaultEncoderFactory.Builder(context).setEnableFallback(true)
+            if (videoBitrate != null) {
+                val vBuilder = VideoEncoderSettings.Builder()
+                    .setBitrate(videoBitrate)
+                    .setiFrameIntervalSeconds(2.5f)
+                if (preferCbr) {
+                    vBuilder.setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)
                 }
-                if (audioBitrate != null) {
-                    encoderBuilder.setRequestedAudioEncoderSettings(
-                        AudioEncoderSettings.Builder().setBitrate(audioBitrate).build(),
-                    )
-                }
-                builder.setEncoderFactory(encoderBuilder.build())
+                encoderBuilder.setRequestedVideoEncoderSettings(vBuilder.build())
+            }
+            if (audioBitrate != null) {
+                encoderBuilder.setRequestedAudioEncoderSettings(
+                    AudioEncoderSettings.Builder().setBitrate(audioBitrate).build(),
+                )
+            }
+            builder.setEncoderFactory(encoderBuilder.build())
+            if (!removeAudio && (audioProcessors.isNotEmpty() || audioBitrate != null)) {
+                builder.setAudioMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
             }
             val transformer = builder.build()
             continuation.invokeOnCancellation {
@@ -553,7 +488,11 @@ object Media3Export {
                 val mainLooper = Looper.getMainLooper()
                 val mainHandler = Handler(mainLooper)
                 var pollRunnable: Runnable? = null
-                val transformer = Transformer.Builder(context).setLooper(mainLooper).addListener(object : Transformer.Listener {
+                val transformer = Transformer.Builder(context)
+                    .setLooper(mainLooper)
+                    .setEncoderFactory(DefaultEncoderFactory.Builder(context).setEnableFallback(true).build())
+                    .setAudioMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC)
+                    .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         pollRunnable?.let { mainHandler.removeCallbacks(it) }
                         if (continuation.isActive) {
@@ -741,8 +680,90 @@ object VideoCompressorEngine {
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class ConstantSpeedProvider(speed: Float) : SpeedProvider {
+    val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+    override fun getSpeed(timeUs: Long): Float = clampedSpeed
+    override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = androidx.media3.common.C.TIME_UNSET
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object QuickEditEngine {
-    fun speedEffect(speed: Float): List<Effect> = listOf(SpeedChangeEffect(speed.coerceIn(.5f, 2f)))
-    fun speedAudioProcessor(speed: Float): List<AudioProcessor> =
-        listOf(SonicAudioProcessor().apply { setSpeed(speed.coerceIn(.5f, 2f)) })
+    fun synchronizedSpeedEffects(speed: Float): Pair<List<AudioProcessor>, List<Effect>> {
+        val pair = Effects.createExperimentalSpeedChangingEffect(ConstantSpeedProvider(speed))
+        return listOf(pair.first) to listOf(pair.second)
+    }
+
+    fun speedEffect(speed: Float): List<Effect> = synchronizedSpeedEffects(speed).second
+    fun speedAudioProcessor(speed: Float): List<AudioProcessor> = synchronizedSpeedEffects(speed).first
+
+    suspend fun exportWithSpeed(
+        context: Context,
+        uri: Uri,
+        output: File,
+        speed: Float,
+        hasAudio: Boolean,
+        durationMs: Long,
+        onProgress: ((Float) -> Unit)? = null,
+    ): File {
+        val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+        try {
+            val (audioProcs, videoEffects) = synchronizedSpeedEffects(clampedSpeed)
+            return Media3Export.export(
+                context, uri, output,
+                removeAudio = !hasAudio,
+                effects = videoEffects,
+                audioProcessors = if (hasAudio) audioProcs else emptyList(),
+                onProgress = onProgress,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (error !is ExportException && error !is IllegalStateException) throw error
+            currentCoroutineContext().ensureActive()
+            output.delete()
+        }
+        if (!hasAudio) {
+            return Media3Export.export(
+                context, uri, output, removeAudio = true,
+                effects = listOf(SpeedChangeEffect(clampedSpeed)), onProgress = onProgress,
+            )
+        }
+        val tempVideo = File.createTempFile("speed_video_", ".mp4", context.cacheDir)
+        var tempAudio: File? = null
+        try {
+            val audioFile = File.createTempFile("speed_audio_", ".m4a", context.cacheDir).also { tempAudio = it }
+            Media3Export.export(
+                context, uri, tempVideo, removeAudio = true,
+                effects = listOf(SpeedChangeEffect(clampedSpeed)),
+                onProgress = onProgress?.let { callback -> { progress -> callback(progress * 0.5f) } },
+            )
+            SpeedAudioTranscoder.transcode(context, uri, audioFile, clampedSpeed)
+            currentCoroutineContext().ensureActive()
+            try {
+                withContext(Dispatchers.IO) {
+                    val muxContext = currentCoroutineContext()
+                    FastMp4Muxer.muxVideoAndAudio(tempVideo, audioFile, output) { muxContext.ensureActive() }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                output.delete()
+                Media3Export.replaceAudio(
+                    context, Uri.fromFile(tempVideo), Uri.fromFile(audioFile),
+                    (durationMs / clampedSpeed).toLong().coerceAtLeast(100L), output,
+                    onProgress = onProgress?.let { callback -> { progress -> callback(0.5f + progress * 0.5f) } },
+                )
+            }
+            currentCoroutineContext().ensureActive()
+            onProgress?.invoke(1f)
+            return output
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        } finally {
+            tempVideo.delete()
+            tempAudio?.delete()
+        }
+    }
 }

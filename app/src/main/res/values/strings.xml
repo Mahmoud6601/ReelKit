@@ -39,7 +39,7 @@
     <string name="frame_grabber_sub">Save a crisp frame from a video</string>
     <string name="status_saver_sub">Organize statuses you can access</string>
     <string name="sticker_maker_sub">Turn short videos into animated WhatsApp stickers</string>
-    <string name="voice_tools_sub">Convert, merge, and visualize voice notes</string>
+    <string name="voice_tools_sub">Convert and merge voice notes</string>
     <string name="search_library">Search your library</string>
     <string name="all_media">All media</string>
     <string name="empty_outputs">Your creations will appear here</string>
@@ -359,4 +359,20 @@
     <string name="add_pack_whatsapp_business">Add to WA Business</string>
     <string name="open_privacy_policy">Open privacy policy</string>
     <string name="webview_unavailable">System WebView crashed or is unavailable right now. Tap Retry or update Android System WebView.</string>
+    <string name="saved_to_music">Saved to Music (Music/ReelKit)</string>
+    <string name="saved_all_to_music">Saved %1$d audio files to Music</string>
+    <string name="restored_to_music">Restored to Music (Music/ReelKit)</string>
+    <string name="save_to_music">Save to Music</string>
+    <string name="processing_failed_friendly">Couldn\'t process this media file. Please try different settings or another file.</string>
+    <string name="processing_timeout_friendly">Processing took too long and was stopped. Try a shorter clip.</string>
+    <string name="split_mode">Split mode</string>
+    <string name="fast_split_hint">Instant stream copy at keyframes — best for quick sharing.</string>
+    <string name="precise_split_hint">Frame-accurate re-encode for exact segment durations.</string>
+    <string name="seconds_value">%1$ds</string>
+    <string name="sticker_added_to_pack">Sticker added to pack</string>
+    <string name="share_all">Share All (%1$d)</string>
+    <string name="profile_not_found">Could not find this profile or load its media.</string>
+    <string name="private_account_badge">Private account</string>
+    <string name="private_profile_posts_unavailable">This account is private. You can download the profile photo, or sign in with an approved follower account to view posts.</string>
+    <string name="vault_biometric_short">Biometrics</string>
 </resources>

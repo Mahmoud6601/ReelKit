@@ -70,11 +70,18 @@ class PreviewPlayerHandle() {
         private val release: () -> Unit,
     ) {
         val released = AtomicBoolean(false)
+        private var detachView: (() -> Unit)? = null
+
+        fun registerDetachCallback(callback: () -> Unit) {
+            if (released.get()) callback() else detachView = callback
+        }
 
         fun releaseNow() {
             if (!released.compareAndSet(false, true)) return
             runCatching(stop)
             runCatching(clearVideoSurface)
+            runCatching { detachView?.invoke() }
+            detachView = null
             runCatching(release)
         }
     }
@@ -125,8 +132,10 @@ fun VideoPlayerCard(
 ) {
     val context = LocalContext.current
     val previewHandle = handle ?: remember { PreviewPlayerHandle() }
+    LaunchedEffect(active, previewHandle) {
+        if (!active) previewHandle.releaseNow()
+    }
     if (!active) {
-        previewHandle.releaseNow()
         Card(modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
             Box(
                 modifier = Modifier.fillMaxWidth().height(206.dp).background(ReelKitPalette.playerCanvas),
@@ -241,10 +250,13 @@ fun VideoPlayerCard(
                         PlayerView(viewContext).apply {
                             this.player = player
                             useController = false
+                            playerLease.registerDetachCallback { if (this.player === player) this.player = null }
                         }
                     },
                     update = { view ->
-                        if (view.player !== player) view.player = player
+                        playerLease.registerDetachCallback { if (view.player === player) view.player = null }
+                        if (playerLease.released.get()) view.player = null
+                        else if (view.player !== player) view.player = player
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

@@ -364,7 +364,6 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                                 R.string.audio_extractor to "tool/audio-extractor",
                                 R.string.vertical_blur to "tool/vertical-blur",
                                 R.string.quick_edit to "tool/quick-edit",
-                                R.string.frame_grabber to "tool/frame-grabber",
                                 R.string.make_sticker to "tool/sticker-maker",
                                 R.string.voice_tools to "tool/voice-tools",
                                 R.string.vault to "vault",
@@ -373,7 +372,12 @@ fun StatusSaverScreen(prefs: UserPreferencesRepository, onOpenTool: (String, Uri
                             listOf(R.string.vault to "vault")
                         }
                         handoffOptions.forEach { (label, route) ->
-                            TextButton(onClick = { scope.launch { AdManager.showInterstitialBeforeAction(context) { selected = null; onOpenTool(route, uri) } } }) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    // VaultScreen imports this original URI and creates its encrypted thumbnail.
+                                    AdManager.showInterstitialBeforeAction(context) { selected = null; onOpenTool(route, uri) }
+                                }
+                            }) {
                                 Text(stringResource(label))
                             }
                         }

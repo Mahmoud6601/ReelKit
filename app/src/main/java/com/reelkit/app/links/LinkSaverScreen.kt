@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayCircle
@@ -99,12 +100,14 @@ import com.reelkit.app.ui.components.EmptyStateCard
 import com.reelkit.app.ui.components.FixedHeightAdBannerSlot
 import com.reelkit.app.ui.components.ReelKitTopBar
 import com.reelkit.app.ui.components.StudioCard
+import com.reelkit.app.ui.components.formatUserFacingError
 import com.reelkit.app.ui.components.StudioChoiceChip
 import com.reelkit.app.ui.components.StudioPrimaryButton
 import com.reelkit.app.ui.components.VideoPlayerCard
 import com.reelkit.app.ui.components.localizedCollectionName
 import com.reelkit.app.ui.theme.ReelKitPalette
 import com.reelkit.app.vault.VaultCrypto
+import com.reelkit.app.vault.VaultThumbnails
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -275,16 +278,14 @@ class LinkSaverViewModel(context: android.content.Context) : androidx.lifecycle.
         job = viewModelScope.launch {
             try {
                 block()
-            } catch (_: SecurityException) {
-                blocked = true
-                error = context.getString(R.string.youtube_policy_message)
+            } catch (t: SecurityException) {
+                blocked = t.message?.contains("YouTube", ignoreCase = true) == true
+                val rawMessage = if (blocked) context.getString(R.string.youtube_policy_message) else t.message
+                error = formatUserFacingError(context, rawMessage, t, R.string.download_failed)
             } catch (t: Throwable) {
                 if (t !is CancellationException) {
-                    error = if (t.message == "Not enough storage space") {
-                        context.getString(R.string.not_enough_storage_space)
-                    } else {
-                        t.message ?: context.getString(R.string.download_failed)
-                    }
+                    error = if (t is ProfileNotFoundException) context.getString(R.string.profile_not_found)
+                    else formatUserFacingError(context, t.message, t, R.string.download_failed)
                 }
             } finally {
                 busy = false
@@ -419,7 +420,8 @@ class LinkSaverViewModel(context: android.content.Context) : androidx.lifecycle.
             is LinkCheckResult.Allowed -> {
                 profileTarget = null
                 launchWithDownloadErrorHandling(clearPicker = true) {
-                    val resolved = if (Regex("""(vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com/t/|pin\.it/|redd\.it/|t\.co/|bit\.ly/|tinyurl\.com/|fb\.watch/|l\.facebook\.com/|/share/|/s/)""", RegexOption.IGNORE_CASE).containsMatchIn(check.url)) PublicLinkExtractor.resolveRedirectUrl(check.url) else check.url
+                    val facebookPostShare = check.platform == LinkPlatform.FACEBOOK && Regex("""^/share/[rvp](?:/|$)""", RegexOption.IGNORE_CASE).containsMatchIn(Uri.parse(check.url).path.orEmpty())
+                    val resolved = if (!facebookPostShare && Regex("""(vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com/t/|pin\.it/|redd\.it/|t\.co/|bit\.ly/|tinyurl\.com/|fb\.watch/|l\.facebook\.com/|/share/|/s/)""", RegexOption.IGNORE_CASE).containsMatchIn(check.url)) PublicLinkExtractor.resolveRedirectUrl(check.url) else check.url
                     val finalCheck = PlatformPolicyGuard.check(resolved)
                     when (finalCheck) {
                         LinkCheckResult.BlockedYouTube -> { blocked = true; error = context.getString(R.string.youtube_policy_message); return@launchWithDownloadErrorHandling }
@@ -538,12 +540,17 @@ fun LinkSaverScreen(
                                 encrypted.parentFile?.mkdirs()
                                 File(encrypted.parentFile, ".nomedia").createNewFile()
                                 VaultCrypto.encrypt(file, encrypted, context)
+                                if (type != MediaType.AUDIO) VaultThumbnails.generateThumbnail(context, file, encrypted, isVideo = type == MediaType.VIDEO)
                             }
                         }
                     } else persistForLibrary(context, file)
                     try {
                         container.database.mediaDao().upsert(MediaItemEntity(title = file.nameWithoutExtension, uriString = Uri.fromFile(target).toString(), filePath = target.absolutePath, mediaType = type, sourceTool = "public_link", sizeBytes = file.length(), isInVault = inVault))
-                    } catch (t: Throwable) { target.delete(); throw t }
+                    } catch (t: Throwable) {
+                        target.delete()
+                        if (inVault) VaultThumbnails.thumbFileFor(context.filesDir, target).delete()
+                        throw t
+                    }
                 }
                 if (!inVault) batchSavedToLibrary = true
                 if (inVault) {
@@ -553,7 +560,7 @@ fun LinkSaverScreen(
                 }
                 AdManager.maybeShowInterstitial(context)
                 snackbarHostState.showSnackbar(context.getString(if (inVault) R.string.saved_to_vault else R.string.saved_to_collection))
-            }.onFailure { error = it.message }
+            }.onFailure { error = formatUserFacingError(context, it.message, it, R.string.download_failed) }
         }
     }
 
@@ -570,9 +577,7 @@ fun LinkSaverScreen(
             ) {
                 StudioCard {
                     Text(stringResource(R.string.link_saver_sub), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(10.dp))
                     OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text(stringResource(R.string.paste_link_hint)) }, minLines = 2)
-                    Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -600,7 +605,6 @@ fun LinkSaverScreen(
                             Text(stringResource(R.string.clear))
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
                     StudioPrimaryButton(
                         text = stringResource(R.string.check_fetch),
                         onClick = { checkAndFetch(url) },
@@ -699,7 +703,17 @@ fun LinkSaverScreen(
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(bundle.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("@${bundle.username}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("@${bundle.username}", modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (bundle.isPrivate) {
+                                        Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                                            Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                Text(stringResource(R.string.private_account_badge), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (bundle.platform == LinkPlatform.INSTAGRAM) {
@@ -767,7 +781,6 @@ fun LinkSaverScreen(
                                             .heightIn(min = 200.dp, max = 320.dp)
                                             .clip(RoundedCornerShape(16.dp)),
                                     )
-                                    Spacer(Modifier.height(10.dp))
                                     StudioPrimaryButton(
                                         text = stringResource(R.string.download_avatar),
                                         enabled = !busy,
@@ -780,7 +793,14 @@ fun LinkSaverScreen(
                                                         thumbnailUrl = avatar,
                                                         mediaKind = ExtractedMediaKind.IMAGE,
                                                         qualityLabel = bundle.avatarQualityLabel ?: context.getString(R.string.quality_original),
-                                                        referer = if (bundle.platform == LinkPlatform.TIKTOK) "https://www.tiktok.com/" else "https://www.instagram.com/",
+                                                        referer = when (bundle.platform) {
+                                                            LinkPlatform.TIKTOK -> "https://www.tiktok.com/"
+                                                            LinkPlatform.FACEBOOK -> "https://www.facebook.com/"
+                                                            LinkPlatform.X_TWITTER -> "https://x.com/"
+                                                            LinkPlatform.REDDIT -> "https://www.reddit.com/"
+                                                            LinkPlatform.PINTEREST -> "https://www.pinterest.com/"
+                                                            else -> "https://www.instagram.com/"
+                                                        },
                                                         cookies = bundle.sessionCookies,
                                                         userAgent = PublicLinkExtractor.DESKTOP_UA,
                                                     ),
@@ -895,7 +915,7 @@ fun LinkSaverScreen(
                             if (bundle.posts.isEmpty()) {
                                 EmptyStateCard(
                                     title = stringResource(R.string.profile_posts_tab),
-                                    detail = stringResource(R.string.no_posts_available),
+                                    detail = stringResource(if (bundle.isPrivate) R.string.private_profile_posts_unavailable else R.string.no_posts_available),
                                     icon = Icons.Rounded.PhotoLibrary,
                                 )
                             } else {
@@ -935,7 +955,7 @@ fun LinkSaverScreen(
                                                     val isImg = ext in setOf("jpg", "jpeg", "png", "webp", "gif")
                                                     val kind = when {
                                                         isImg -> SavedMediaKind.IMAGE
-                                                        ext == "m4a" -> SavedMediaKind.AUDIO
+                                                        ext in setOf("m4a", "mp3", "ogg", "wav", "aac", "opus") -> SavedMediaKind.AUDIO
                                                         else -> SavedMediaKind.VIDEO
                                                     }
                                                     val meta = if (!isImg) {
@@ -950,12 +970,32 @@ fun LinkSaverScreen(
                                                 }
                                             }
                                             AdManager.maybeShowInterstitial(context)
-                                            snackbarHostState.showSnackbar(context.getString(R.string.saved_all_to_gallery, batchOutputs.size))
-                                        }.onFailure { error = it.message }
+                                            val allAudio = batchOutputs.all { it.extension.lowercase() in setOf("m4a", "mp3", "ogg", "wav", "aac", "opus") }
+                                            snackbarHostState.showSnackbar(context.getString(if (allAudio) R.string.saved_all_to_music else R.string.saved_all_to_gallery, batchOutputs.size))
+                                        }.onFailure { error = formatUserFacingError(context, it.message, it, R.string.download_failed) }
                                     }
                                 }
                             },
                         )
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        val files = batchOutputs.toList()
+                                        val shareUris = withContext(Dispatchers.IO) { files.map { MediaStoreSaver.prepareShareUri(context, it) } }
+                                        val batchMime = when {
+                                            files.all { it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif") } -> "image/*"
+                                            files.all { it.extension.lowercase() in setOf("mp4", "webm", "mkv", "mov", "m4v", "3gp") } -> "video/*"
+                                            files.all { it.extension.lowercase() in setOf("m4a", "mp3", "ogg", "wav", "aac", "opus", "flac") } -> "audio/*"
+                                            else -> "*/*"
+                                        }
+                                        AdManager.showInterstitialBeforeAction(context) { MediaStoreSaver.shareFiles(context, shareUris, batchMime) }
+                                    }.onFailure { error = formatUserFacingError(context, it.message, it, R.string.download_failed) }
+                                }
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) { Text(stringResource(R.string.share_all, batchOutputs.size)) }
                         Spacer(Modifier.height(8.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(batchOutputs) { f ->
@@ -979,7 +1019,7 @@ fun LinkSaverScreen(
                 output?.let { file ->
                     val extLower = file.extension.lowercase()
                     val isImage = extLower in setOf("jpg", "jpeg", "png", "webp", "gif")
-                    val isAudio = extLower == "m4a"
+                    val isAudio = extLower in setOf("m4a", "mp3", "ogg", "wav", "aac", "opus")
                     outputQualityLabel?.let { qLabel ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1026,13 +1066,13 @@ fun LinkSaverScreen(
                                             )
                                         }
                                         AdManager.maybeShowInterstitial(context)
-                                        snackbarHostState.showSnackbar(context.getString(R.string.saved_to_gallery))
-                                    }.onFailure { error = it.message }
+                                        snackbarHostState.showSnackbar(context.getString(if (isAudio) R.string.saved_to_music else R.string.saved_to_gallery))
+                                    }.onFailure { error = formatUserFacingError(context, it.message, it, R.string.download_failed) }
                                 }
                             }
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text(stringResource(R.string.save_to_gallery)) }
+                    ) { Text(stringResource(if (isAudio) R.string.save_to_music else R.string.save_to_gallery)) }
                     OutlinedButton(onClick = { collectionDialog = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.save_to_collection))
                     }
@@ -1049,7 +1089,7 @@ fun LinkSaverScreen(
                                     AdManager.showInterstitialBeforeAction(context) {
                                         MediaStoreSaver.shareFile(context, shareUri, shareMime)
                                     }
-                                }.onFailure { error = it.message }
+                                }.onFailure { error = formatUserFacingError(context, it.message, it, R.string.download_failed) }
                             }
                         }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.share)) }
                         OutlinedButton(onClick = {
@@ -1067,6 +1107,7 @@ fun LinkSaverScreen(
                                                 it.parentFile?.mkdirs()
                                                 File(it.parentFile, ".nomedia").createNewFile()
                                                 VaultCrypto.encrypt(file, it, context)
+                                                if (!isAudio) VaultThumbnails.generateThumbnail(context, file, it, isVideo = !isImage)
                                             }
                                         }
                                     }
@@ -1087,14 +1128,17 @@ fun LinkSaverScreen(
                                             ),
                                         )
                                     } catch (t: Throwable) {
-                                        withContext(Dispatchers.IO) { encrypted.delete() }
+                                        withContext(Dispatchers.IO) {
+                                            encrypted.delete()
+                                            VaultThumbnails.thumbFileFor(context.filesDir, encrypted).delete()
+                                        }
                                         throw t
                                     }
                                     withContext(Dispatchers.IO) { file.delete() }
                                     output = null
                                     AdManager.maybeShowInterstitial(context)
                                     snackbarHostState.showSnackbar(context.getString(R.string.saved_to_vault))
-                                }.onFailure { error = it.message }
+                                }.onFailure { error = formatUserFacingError(context, it.message, it, R.string.download_failed) }
                             }
                         }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) { Text(stringResource(R.string.lock_in_vault)) }
                     }
@@ -1108,7 +1152,6 @@ fun LinkSaverScreen(
                             "tool/audio-extractor" to R.string.audio_extractor,
                             "tool/vertical-blur" to R.string.vertical_blur,
                             "tool/quick-edit" to R.string.quick_edit,
-                            "tool/frame-grabber" to R.string.frame_grabber,
                             "tool/sticker-maker" to R.string.sticker_maker,
                             "tool/voice-tools" to R.string.voice_tools,
                             "vault" to R.string.vault,
@@ -1269,7 +1312,6 @@ private fun InstagramSignInPromptCard(onSignInClick: () -> Unit) {
                 )
             }
         }
-        Spacer(Modifier.height(12.dp))
         StudioPrimaryButton(
             text = stringResource(R.string.instagram_sign_in),
             onClick = onSignInClick,

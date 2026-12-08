@@ -39,7 +39,7 @@
     <string name="frame_grabber_sub">حفظ لقطة واضحة من فيديو</string>
     <string name="status_saver_sub">تنظيم الحالات التي يمكنك الوصول إليها</string>
     <string name="sticker_maker_sub">حوّل الفيديوهات القصيرة إلى ملصقات واتساب متحركة</string>
-    <string name="voice_tools_sub">تحويل الصوتيات ودمجها وإنشاء فيديو موجي</string>
+    <string name="voice_tools_sub">تحويل ودمج الرسائل الصوتية</string>
     <string name="search_library">ابحث في مكتبتك</string>
     <string name="all_media">كل الوسائط</string>
     <string name="empty_outputs">ستظهر إبداعاتك هنا</string>
@@ -367,4 +367,20 @@
     <string name="add_pack_whatsapp_business">إضافة إلى واتساب للأعمال</string>
     <string name="open_privacy_policy">فتح سياسة الخصوصية</string>
     <string name="webview_unavailable">تعطّل مكوّن WebView في النظام أو أنه غير متاح حالياً. اضغط إعادة المحاولة أو حدّث Android System WebView.</string>
+    <string name="saved_to_music">تم الحفظ في الموسيقى (Music/ReelKit)</string>
+    <string name="saved_all_to_music">تم حفظ %1$d ملفات صوتية في الموسيقى</string>
+    <string name="restored_to_music">تمت الاستعادة إلى الموسيقى (Music/ReelKit)</string>
+    <string name="save_to_music">حفظ في الموسيقى</string>
+    <string name="processing_failed_friendly">تعذّرت معالجة هذا الملف. جرّب إعدادات مختلفة أو ملفاً آخر.</string>
+    <string name="processing_timeout_friendly">استغرقت المعالجة وقتاً طويلاً وتم إيقافها. جرّب مقطعاً أقصر.</string>
+    <string name="split_mode">وضع التقسيم</string>
+    <string name="fast_split_hint">تقسيم فوري بدون إعادة ترميز — الأسرع للمشاركة السريعة.</string>
+    <string name="precise_split_hint">إعادة ترميز دقيقة لضبط مدة كل مقطع بالضبط.</string>
+    <string name="seconds_value">%1$d ث</string>
+    <string name="sticker_added_to_pack">تمت إضافة الملصق إلى الحزمة</string>
+    <string name="share_all">مشاركة الكل (%1$d)</string>
+    <string name="profile_not_found">تعذّر العثور على هذا الحساب أو تحميل وسائطه.</string>
+    <string name="private_account_badge">حساب خاص</string>
+    <string name="private_profile_posts_unavailable">هذا الحساب خاص. يمكنك تنزيل صورة البروفايل، أو تسجيل الدخول بحساب متابِع مسموح له لعرض المنشورات.</string>
+    <string name="vault_biometric_short">البصمة</string>
 </resources>

@@ -968,8 +968,25 @@ object PublicLinkExtractor {
     }
 
     private fun resolveRedirectUrl(localClient: OkHttpClient, url: String, userAgent: String): String? = runCatching {
-        val req = buildNavigationRequest(url, userAgent, isApi = false)
-        localClient.newCall(req).execute().use { resp -> resp.request.url.toString() }
+        val initial = url.toHttpUrlOrNull() ?: return@runCatching null
+        val facebookShare = (initial.host == "facebook.com" || initial.host.endsWith(".facebook.com")) && initial.encodedPath.startsWith("/share/", true)
+        val redirectClient = localClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
+        fun follow(ua: String): String {
+            var current = initial
+            repeat(10) {
+                require(PlatformPolicyGuard.check(current.toString()) is LinkCheckResult.Allowed)
+                val next = redirectClient.newCall(buildNavigationRequest(current.toString(), ua, isApi = false)).execute().use { response ->
+                    if (response.code in setOf(301, 302, 303, 307, 308)) {
+                        response.header("Location")?.let { current.resolve(it) }
+                    } else null
+                } ?: return current.toString()
+                require(PlatformPolicyGuard.check(next.toString()) is LinkCheckResult.Allowed)
+                current = next
+            }
+            return current.toString()
+        }
+        val resolved = follow(if (facebookShare) "Twitterbot/1.0" else userAgent)
+        if (facebookShare && resolved == url) follow(DESKTOP_UA) else resolved
     }.getOrNull()
 
     suspend fun resolveRedirectUrl(url: String): String = withContext(Dispatchers.IO) {

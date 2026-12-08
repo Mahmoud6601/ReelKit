@@ -3,6 +3,7 @@ package com.reelkit.app
 import android.app.Application
 import com.reelkit.app.di.AppContainer
 import com.reelkit.app.vault.VaultCrypto
+import com.reelkit.app.vault.VaultThumbnails
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,10 +28,11 @@ class ReelKitApplication : Application() {
             runCatching {
                 val initializedContainer = containerOrNull() ?: return@runCatching
                 val vaultDir = File(filesDir, "vault")
+                val trackedPaths = initializedContainer.database.mediaDao().vaultFilePaths().toSet()
                 if (vaultDir.isDirectory) {
-                    val trackedPaths = initializedContainer.database.mediaDao().vaultFilePaths().toSet()
                     VaultCrypto.sweepOrphanedVaultFiles(vaultDir, trackedPaths)
                 }
+                VaultThumbnails.sweepOrphanedThumbnails(File(filesDir, "vault_thumbs"), trackedPaths)
             }
             runCatching { File(cacheDir, "vault_play").deleteRecursively() }
             runCatching {

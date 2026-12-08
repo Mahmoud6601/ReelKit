@@ -596,6 +596,7 @@ fun SectionHeader(
 fun StudioCard(
     onClick: (() -> Unit)? = null,
     accentBorder: Color? = null,
+    verticalSpacing: androidx.compose.ui.unit.Dp = 12.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(22.dp)
@@ -613,7 +614,7 @@ fun StudioCard(
             border = border,
             elevation = elevation,
         ) {
-            Column(Modifier.padding(16.dp), content = content)
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(verticalSpacing), content = content)
         }
     } else {
         Card(
@@ -624,7 +625,7 @@ fun StudioCard(
             border = border,
             elevation = elevation,
         ) {
-            Column(Modifier.padding(16.dp), content = content)
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(verticalSpacing), content = content)
         }
     }
 }

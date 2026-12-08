@@ -11,6 +11,7 @@ import android.util.Log
 import com.reelkit.app.data.prefs.UserPreferencesRepository
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
@@ -333,6 +334,28 @@ object VaultCrypto {
             input.inputStream().use { source -> output.outputStream().use { decrypt(source, it, key) } }
         } catch (t: Throwable) {
             output.delete()
+            throw t
+        }
+    }
+
+    /** Decrypts into a caller-owned RAM buffer; reset between key candidates prevents mixed data. */
+    fun decrypt(input: File, output: ByteArrayOutputStream, context: Context) {
+        val candidates = buildList {
+            existingKey(AUTH_ALIAS)?.let { add(DecryptCandidate(it, isAuthBound = true)) }
+            existingKey(ALIAS)?.let { add(DecryptCandidate(it, isAuthBound = false)) }
+        }.ifEmpty { listOf(DecryptCandidate(legacyMasterKey(), isAuthBound = false)) }
+        try {
+            decryptWithCandidates(
+                candidates = candidates,
+                isMarkerSet = { UserPreferencesRepository.isVaultAuthKeyInvalidatedBlocking(context) },
+                setMarker = { UserPreferencesRepository.markVaultAuthKeyInvalidatedBlocking(context) },
+                attemptDecrypt = { candidate ->
+                    output.reset()
+                    input.inputStream().use { decrypt(it, output, candidate.key) }
+                },
+            )
+        } catch (t: Throwable) {
+            output.reset()
             throw t
         }
     }

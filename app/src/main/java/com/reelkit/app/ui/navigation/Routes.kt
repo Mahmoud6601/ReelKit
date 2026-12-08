@@ -12,7 +12,6 @@ sealed class ReelKitRoute(val path: String) {
     data object AudioExtractor : ReelKitRoute("tool/audio-extractor")
     data object VerticalBlur : ReelKitRoute("tool/vertical-blur")
     data object QuickEdit : ReelKitRoute("tool/quick-edit")
-    data object FrameGrabber : ReelKitRoute("tool/frame-grabber")
     data object StatusSaver : ReelKitRoute("tool/status-saver")
     data object StickerMaker : ReelKitRoute("tool/sticker-maker")
     data object VoiceTools : ReelKitRoute("tool/voice-tools")

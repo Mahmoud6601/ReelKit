@@ -70,7 +70,7 @@ class MediaProcessingService : Service() {
                         show(state.progressFloat, state.stepLabel)
                     }
                     ProcessingJobState.Idle -> Unit
-                    else -> stopSafely()
+                    else -> if (foregroundStarted) stopSafely()
                 }
             }
         }
@@ -81,6 +81,8 @@ class MediaProcessingService : Service() {
             ACTION_START -> {
                 title = intent.getStringExtra(EXTRA_TITLE) ?: safeString(R.string.processing, "Processing…")
                 show(0f, safeString(R.string.processing, "Processing…"))
+                val current = (application as? ReelKitApplication)?.containerOrNull()?.processingJobs?.state?.value
+                if (current != null && current !is ProcessingJobState.Running) stopSafely(startId)
             }
             ACTION_CANCEL -> {
                 serviceScope.launch {
