@@ -220,10 +220,48 @@ object ProfileMediaExtractor {
 
     fun hasInstagramSession(): Boolean = !readLocalInstagramCookies().isNullOrBlank()
 
-    internal fun isAllowedInstagramAuthHost(host: String?): Boolean {
-        val h = host?.lowercase(Locale.ROOT)?.removePrefix("www.") ?: return false
-        return igAuthAllowedHosts.any { h == it || h.endsWith(".$it") }
+    internal fun isAllowedInstagramAuthNavigationHost(host: String?): Boolean = matchesAuthHost(host, setOf("instagram.com", "facebook.com", "meta.com", "threads.com", "threads.net"))
+    internal fun isAllowedInstagramAuthResourceHost(host: String?): Boolean = isAllowedInstagramAuthNavigationHost(host) || matchesAuthHost(host, setOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "facebook.net", "google.com", "gstatic.com", "recaptcha.net", "googleapis.com"))
+    private fun matchesAuthHost(host: String?, domains: Set<String>): Boolean {
+        val h = host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return false
+        return domains.any { h == it || h.endsWith(".$it") }
     }
+    internal fun isAllowedInstagramAuthHost(host: String?) = isAllowedInstagramAuthResourceHost(host)
+    internal fun cleanWebViewAuthUserAgent(rawUa: String?): String {
+        if (rawUa.isNullOrBlank()) return PublicLinkExtractor.MOBILE_UA
+        return rawUa.replace(Regex("; wv", RegexOption.IGNORE_CASE), "").replace(Regex("Version/\\d+\\.\\d+\\s+"), "").replace(Regex("\\s+"), " ").trim()
+    }
+    internal fun avatarResolutionRank(url: String?): Int = when {
+        url.isNullOrBlank() -> 0
+        listOf("s150x150", "p150x150").any { url.contains(it, true) } -> 150
+        listOf("s320x320", "p320x320").any { url.contains(it, true) } -> 320
+        listOf("s640x640", "p640x640").any { url.contains(it, true) } -> 640
+        else -> 1080
+    }
+    internal fun decodeHtmlEntitiesForUrl(raw: String): String = android.text.Html.fromHtml(raw.replace("&#064;", "@").replace("&#64;", "@").replace("&#x40;", "@").replace("&amp;", "&"), android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+    internal fun parseThreadsHdAvatarIfMatching(body: String, expectedUsername: String): String? {
+        val canonicalTags = Regex("""<link\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(body)
+            .mapNotNull { match ->
+                if (!Regex("""\brel=["']canonical["']""", RegexOption.IGNORE_CASE).containsMatchIn(match.value)) null
+                else Regex("""\bhref=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(match.value)?.groupValues?.get(1)
+            }.toList()
+        val matchesUser = (listOfNotNull(metaValue(body, "og:url")) + canonicalTags).any { raw ->
+            val canonical = runCatching { URI(decodeHtmlEntitiesForUrl(raw)) }.getOrNull()
+            canonical?.host?.lowercase(Locale.ROOT) in setOf("threads.net", "www.threads.net", "threads.com", "www.threads.com") &&
+                canonical?.path?.trim('/')?.equals("@${expectedUsername}", true) == true
+        }
+        if (!matchesUser) return null
+        val normalized = PublicLinkExtractor.unescapeBody(body)
+        val versions = Regex(""""hd_profile_pic_versions"\s*:\s*(\[[^\]]+\])""").find(normalized)?.groupValues?.get(1)
+        val hd = versions?.let { runCatching { pickHighestCandidateUrl(json.parseToJsonElement(it) as? JsonArray).first }.getOrNull() }
+        return hd?.let { PublicLinkExtractor.normalizeImageUrl(it, true) } ?: metaImage(body)
+    }
+
+    internal fun igMobileUserInfoRequest(userId: String, cookies: String?): Request = Request.Builder()
+        .url("https://i.instagram.com/api/v1/users/$userId/info/")
+        .header("User-Agent", "Instagram 317.0.0.34.109 Android (34/14; 420dpi; 1080x2400; Google/google; Pixel 8; shiba; shiba; en_US; 567067343)")
+        .header("x-ig-app-id", "567067343").header("Accept", "*/*").header("Accept-Language", "en-US")
+        .apply { if (!cookies.isNullOrBlank()) header("Cookie", cookies) }.build()
 
     fun readLocalInstagramCookies(): String? = runCatching {
         val raw = CookieManager.getInstance().getCookie("https://www.instagram.com/")
@@ -749,13 +787,8 @@ object ProfileMediaExtractor {
                     }
                     var userId = infoPair?.first
                     var bundle = infoPair?.second ?: ProfileBundle(target.platform, target.username, target.username, null)
-                    fun avatarRank(url: String?): Int = when {
-                        url == null -> 0
-                        url.contains("s150x150", true) -> 150
-                        url.contains("s320x320", true) -> 320
-                        else -> 1000
-                    }
-                    fun needsHdAvatar() = bundle.avatarUrl == null || listOf("s150x150", "s320x320").any { bundle.avatarUrl.orEmpty().contains(it, true) }
+                    fun avatarRank(url: String?) = avatarResolutionRank(url)
+                    fun needsHdAvatar() = avatarResolutionRank(bundle.avatarUrl) < 1080
                     fun merge(candidate: ProfileBundle?) {
                         if (candidate == null) return
                         val upgradeAvatar = avatarRank(candidate.avatarUrl) > avatarRank(bundle.avatarUrl)
@@ -772,6 +805,25 @@ object ProfileMediaExtractor {
                         val body = documentBody ?: runCatching { load(documentRequest(profileUrl)) }.getOrDefault("")
                         val normalized = PublicLinkExtractor.unescapeBody(body)
                         userId = userId ?: Regex(""""(?:profile_id|user_id)"\s*:\s*"(\d+)"""").find(normalized)?.groupValues?.get(1)
+                        userId = userId ?: Regex("""profilePage_(\d+)""").find(normalized)?.groupValues?.get(1)
+                        val lsd = Regex(""""LSD"\s*,\s*\[\]\s*,\s*\{\s*"token"\s*:\s*"([^"]+)"""").find(normalized)?.groupValues?.get(1)
+                            ?: Regex("""name=["']lsd["']\s+value=["']([^"']+)["']""").find(body)?.groupValues?.get(1)
+                        val activeCookies = sessionCookies ?: jar.cookieHeaderFor(apiUrl, profileUrl)
+                        if (userId != null && (!lsd.isNullOrBlank() || !activeCookies.isNullOrBlank())) {
+                            runCatching {
+                                val form = okhttp3.FormBody.Builder().add("doc_id", "29367295022924226")
+                                    .add("fb_api_req_friendly_name", "PolarisProfilePageContentQuery")
+                                    .add("variables", """{"id":"$userId","render_surface":"PROFILE"}""")
+                                    .apply { if (!lsd.isNullOrBlank()) add("lsd", lsd) }.build()
+                                val request = igApiRequest("https://www.instagram.com/graphql/query", activeCookies, profileUrl).newBuilder()
+                                    .apply { if (!lsd.isNullOrBlank()) header("X-FB-LSD", lsd) }.post(form).build()
+                                val graphqlBody = load(request)
+                                val root = json.parseToJsonElement(graphqlBody)
+                                val hd = findKeyObject(root, "hd_profile_pic_url_info")?.let { (it["url"] as? JsonPrimitive)?.contentOrNull }
+                                    ?: PublicLinkExtractor.extractJsonArraysAfterKey(PublicLinkExtractor.unescapeBody(graphqlBody), "hd_profile_pic_versions").firstOrNull()?.let { pickHighestCandidateUrl(it).first }
+                                merge(ProfileBundle(target.platform, target.username, target.username, hd?.let { PublicLinkExtractor.normalizeImageUrl(it, true) }))
+                            }
+                        }
                         val privateFlag = Regex(""""is_private"\s*:\s*(true|false)""").find(normalized)?.groupValues?.get(1) == "true"
                         val title = Regex("""<title[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
                             .find(body)?.groupValues?.get(1)?.let { android.text.Html.fromHtml(it, android.text.Html.FROM_HTML_MODE_LEGACY).toString() }
@@ -779,10 +831,7 @@ object ProfileMediaExtractor {
                         merge(ProfileBundle(target.platform, target.username, title ?: target.username, metaImage(body), isPrivate = privateFlag))
                         if (userId != null && needsHdAvatar()) {
                             runCatching {
-                                val mobileRequest = igApiRequest("https://i.instagram.com/api/v1/users/$userId/info/", sessionCookies, profileUrl)
-                                    .newBuilder()
-                                    .header("User-Agent", "Instagram 275.0.0.27.98 Android (33/13; 420dpi; 1080x2400; Google; Pixel 7; panther; panther; en_US; 458229237)")
-                                    .build()
+                                val mobileRequest = igMobileUserInfoRequest(userId!!, sessionCookies)
                                 val root = json.parseToJsonElement(load(mobileRequest))
                                 val user = findKeyObject(root, "user") ?: return@runCatching
                                 val hd = ((user["hd_profile_pic_url_info"] as? JsonObject)?.get("url") as? JsonPrimitive)?.contentOrNull
@@ -798,20 +847,15 @@ object ProfileMediaExtractor {
                     // Tier 3: only accept the Threads avatar when canonical metadata matches this username.
                     if (needsHdAvatar()) {
                         runCatching {
-                            val body = load(documentRequest("https://www.threads.net/@${Uri.encode(target.username)}", "Twitterbot/1.0"))
-                            val canonicalTags = Regex("""<link\b[^>]*>""", RegexOption.IGNORE_CASE).findAll(body)
-                                .mapNotNull { match ->
-                                    if (!Regex("""\brel=["']canonical["']""", RegexOption.IGNORE_CASE).containsMatchIn(match.value)) null
-                                    else Regex("""\bhref=["']([^"']+)["']""", RegexOption.IGNORE_CASE).find(match.value)?.groupValues?.get(1)
-                                }.toList()
-                            val matchesUser = (listOfNotNull(metaValue(body, "og:url")) + canonicalTags).any { raw ->
-                                val canonical = runCatching { URI(raw) }.getOrNull()
-                                canonical?.host?.lowercase(Locale.ROOT) in setOf("threads.net", "www.threads.net") &&
-                                    canonical?.path?.trim('/')?.equals("@${target.username}", true) == true
-                            }
-                            if (matchesUser) {
-                                val avatar = metaImage(body)
-                                merge(ProfileBundle(target.platform, target.username, target.username, avatar, avatarQualityLabel = if (avatar != null) "HD" else null))
+                            val threadsClient = client.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
+                            for (ua in listOf(PublicLinkExtractor.DESKTOP_UA, "Twitterbot/1.0")) {
+                                val avatar = runCatching {
+                                    threadsClient.newCall(documentRequest("https://www.threads.com/@${Uri.encode(target.username)}", ua)).execute().use { response ->
+                                        parseThreadsHdAvatarIfMatching(response.body?.string().orEmpty(), target.username)
+                                    }
+                                }.getOrNull()
+                                merge(ProfileBundle(target.platform, target.username, target.username, avatar))
+                                if (!needsHdAvatar()) break
                             }
                         }
                     }
@@ -836,6 +880,11 @@ object ProfileMediaExtractor {
                         parseInstagramHighlightsTray(json.parseToJsonElement(body))
                     }.getOrDefault(emptyList())
                     bundle.copy(
+                        avatarQualityLabel = if (bundle.avatarUrl == null) null else when {
+                            avatarResolutionRank(bundle.avatarUrl) >= 1080 -> "1080p Full HD"
+                            avatarResolutionRank(bundle.avatarUrl) >= 640 -> "HD"
+                            else -> "SD"
+                        },
                         stories = stories,
                         highlights = highlights,
                         isLoggedIn = hasSession,
@@ -925,6 +974,14 @@ fun InstagramLoginDialog(
                     }
                 }
                 key(webViewEpoch) {
+                    val loginCompleted = remember(webViewEpoch) { AtomicBoolean(false) }
+                    fun tryCompleteLogin() {
+                        runCatching { CookieManager.getInstance().flush() }
+                        val cookies = ProfileMediaExtractor.readLocalInstagramCookies()
+                        if (!cookies.isNullOrBlank() && loginCompleted.compareAndSet(false, true)) {
+                            mainHandler.post { onLoggedIn(cookies) }
+                        }
+                    }
                     val webViewDestroyed = remember(webViewEpoch) { AtomicBoolean(false) }
                     val webViewHolder = remember(webViewEpoch) { arrayOfNulls<WebView>(1) }
                     AndroidView(
@@ -943,7 +1000,9 @@ fun InstagramLoginDialog(
                                     settings.allowFileAccess = false
                                     settings.allowContentAccess = false
                                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                    settings.userAgentString = PublicLinkExtractor.MOBILE_UA
+                                    settings.userAgentString = ProfileMediaExtractor.cleanWebViewAuthUserAgent(runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrNull())
+                                    settings.javaScriptCanOpenWindowsAutomatically = true
+                                    webChromeClient = android.webkit.WebChromeClient()
                                     webViewClient = object : WebViewClient() {
                                         override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                                             webViewDestroyed.set(true)
@@ -955,28 +1014,32 @@ fun InstagramLoginDialog(
 
                                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                             val next = request?.url?.toString().orEmpty()
+                                            val isMainFrame = request?.isForMainFrame != false
+                                            if (!isMainFrame && next.substringBefore(':').equals("about", true)) return false
                                             val check = PlatformPolicyGuard.check(next)
                                             val host = runCatching { URI(next).host }.getOrNull()
-                                            return !(check is LinkCheckResult.Allowed && ProfileMediaExtractor.isAllowedInstagramAuthHost(host))
+                                            return !(check is LinkCheckResult.Allowed && (if (isMainFrame) ProfileMediaExtractor.isAllowedInstagramAuthNavigationHost(host) else ProfileMediaExtractor.isAllowedInstagramAuthResourceHost(host)))
                                         }
 
                                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                                             val next = request?.url?.toString().orEmpty()
                                             val scheme = next.substringBefore(':').lowercase(Locale.ROOT)
-                                            if (scheme == "data" || scheme == "blob") return null
+                                            if (scheme in setOf("data", "blob", "about")) return null
                                             val status = PlatformPolicyGuard.check(next)
                                             val host = runCatching { URI(next).host }.getOrNull()
-                                            if (status !is LinkCheckResult.Allowed || !ProfileMediaExtractor.isAllowedInstagramAuthHost(host)) {
+                                            if (status !is LinkCheckResult.Allowed || !ProfileMediaExtractor.isAllowedInstagramAuthResourceHost(host)) {
                                                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                             }
                                             return super.shouldInterceptRequest(view, request)
                                         }
 
+                                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                                            super.doUpdateVisitedHistory(view, url, isReload)
+                                            tryCompleteLogin()
+                                        }
+
                                         override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                            val cookies = ProfileMediaExtractor.readLocalInstagramCookies()
-                                            if (!cookies.isNullOrBlank()) {
-                                                onLoggedIn(cookies)
-                                            }
+                                            tryCompleteLogin()
                                         }
                                     }
                                 }

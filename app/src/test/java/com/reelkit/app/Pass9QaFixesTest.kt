@@ -15,7 +15,7 @@ import android.util.DisplayMetrics
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
-import androidx.media3.common.audio.SpeedChangingAudioProcessor
+import com.reelkit.app.tools.PitchPreservingSpeedAudioProcessor
 import androidx.media3.effect.TimestampAdjustment
 import androidx.media3.transformer.ExportException
 import com.reelkit.app.di.AppContainer
@@ -86,7 +86,7 @@ class Pass9QaFixesTest {
             assertEquals(C.TIME_UNSET, provider.getNextSpeedChangeTimeUs(0))
 
             val (audio, video) = QuickEditEngine.synchronizedSpeedEffects(speed)
-            val processor = audio.single() as SpeedChangingAudioProcessor
+            val processor = audio.single() as PitchPreservingSpeedAudioProcessor
             val effect = video.single() as TimestampAdjustment
             val durationUs = 3_000_000L
             val expectedDurationUs = (durationUs / speed).toLong()
@@ -99,8 +99,9 @@ class Pass9QaFixesTest {
                 // Reusing a processor after reset must apply the configured speed to PCM again.
                 val pcm = ByteBuffer.allocateDirect(8_192).order(ByteOrder.nativeOrder())
                 processor.queueInput(pcm)
-                assertEquals(speed, ReflectionHelpers.getField<Float>(processor, "currentSpeed"), 0f)
+                assertEquals(speed, processor.currentConfiguredSpeed(), 0f)
                 processor.reset()
+                assertEquals(1.0f, processor.currentConfiguredPitch(), 0f)
             }
             assertEquals(expectedDurationUs, processor.getDurationAfterProcessorApplied(durationUs))
         }

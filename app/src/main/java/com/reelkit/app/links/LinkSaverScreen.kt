@@ -19,6 +19,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -772,15 +774,18 @@ fun LinkSaverScreen(
                                 )
                             } else {
                                 StudioCard {
-                                    AsyncImage(imageLoader = rememberVideoImageLoader(),
-                                        model = avatar,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 200.dp, max = 320.dp)
-                                            .clip(RoundedCornerShape(16.dp)),
-                                    )
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        AsyncImage(imageLoader = rememberVideoImageLoader(),
+                                            model = avatar,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.sizeIn(maxWidth = 280.dp, maxHeight = 280.dp).fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(20.dp)),
+                                        )
+                                    }
+                                    if (bundle.platform == LinkPlatform.INSTAGRAM && !bundle.isLoggedIn && ProfileMediaExtractor.avatarResolutionRank(avatar) < 640) {
+                                        Text(stringResource(R.string.instagram_hd_avatar_login_hint), style = MaterialTheme.typography.bodySmall)
+                                        OutlinedButton(onClick = { showInstagramLogin = true }) { Text(stringResource(R.string.instagram_sign_in)) }
+                                    }
                                     StudioPrimaryButton(
                                         text = stringResource(R.string.download_avatar),
                                         enabled = !busy,

@@ -14,6 +14,8 @@ import android.os.SystemClock
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.SonicAudioProcessor
+import kotlin.math.roundToLong
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.Presentation
@@ -687,10 +689,36 @@ internal class ConstantSpeedProvider(speed: Float) : SpeedProvider {
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class PitchPreservingSpeedAudioProcessor(speed: Float) : AudioProcessor {
+    val clampedSpeed = speed.coerceIn(0.5f, 2.0f)
+    val pitch = 1.0f
+    private val delegate = SonicAudioProcessor()
+    private val lock = Any()
+    private fun applySpeedAndNaturalPitch() { delegate.setSpeed(clampedSpeed); delegate.setPitch(pitch) }
+    init { applySpeedAndNaturalPitch() }
+    internal fun currentConfiguredSpeed() = clampedSpeed
+    internal fun currentConfiguredPitch() = pitch
+    override fun configure(inputAudioFormat: AudioProcessor.AudioFormat) = synchronized(lock) { applySpeedAndNaturalPitch(); delegate.configure(inputAudioFormat) }
+    override fun flush() = synchronized(lock) { applySpeedAndNaturalPitch(); delegate.flush() }
+    override fun reset() = synchronized(lock) { delegate.reset(); applySpeedAndNaturalPitch() }
+    override fun isActive() = synchronized(lock) { delegate.isActive }
+    override fun queueInput(inputBuffer: java.nio.ByteBuffer) = synchronized(lock) { delegate.queueInput(inputBuffer) }
+    override fun queueEndOfStream() = synchronized(lock) { delegate.queueEndOfStream() }
+    override fun getOutput() = synchronized(lock) { delegate.output }
+    override fun isEnded() = synchronized(lock) { delegate.isEnded }
+    internal fun delegateForTesting(): SonicAudioProcessor = delegate
+    override fun getDurationAfterProcessorApplied(durationUs: Long) = synchronized(lock) { delegate.getDurationAfterProcessorApplied(durationUs) }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object QuickEditEngine {
     fun synchronizedSpeedEffects(speed: Float): Pair<List<AudioProcessor>, List<Effect>> {
-        val pair = Effects.createExperimentalSpeedChangingEffect(ConstantSpeedProvider(speed))
-        return listOf(pair.first) to listOf(pair.second)
+        val provider = ConstantSpeedProvider(speed)
+        val audioProcessor = PitchPreservingSpeedAudioProcessor(provider.clampedSpeed)
+        val videoEffect = androidx.media3.effect.TimestampAdjustment({ inputTimeUs, consumer ->
+            consumer.onTimestamp((inputTimeUs / provider.clampedSpeed.toDouble()).roundToLong())
+        }, provider)
+        return listOf<AudioProcessor>(audioProcessor) to listOf<Effect>(videoEffect)
     }
 
     fun speedEffect(speed: Float): List<Effect> = synchronizedSpeedEffects(speed).second

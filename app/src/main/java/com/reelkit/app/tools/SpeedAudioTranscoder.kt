@@ -91,6 +91,7 @@ internal object SpeedAudioTranscoder {
                 // HE-AAC v2 can announce mono, then emit stereo. Drain and recreate for every change.
                 sonic = SonicAudioProcessor().apply {
                     setSpeed(speed.coerceIn(0.5f, 2.0f))
+            setPitch(1.0f)
                     setOutputSampleRateHz(OUTPUT_SAMPLE_RATE)
                     configure(AudioProcessor.AudioFormat(next.sampleRate, OUTPUT_CHANNELS, C.ENCODING_PCM_16BIT))
                     flush()
