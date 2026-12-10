@@ -230,7 +230,7 @@ object ProfileMediaExtractor {
         }
     }
 
-    internal const val INSTAGRAM_WEB_LOGIN_URL = "https://www.instagram.com/accounts/login/?source=auth_switcher"
+    internal const val INSTAGRAM_WEB_LOGIN_URL = "https://www.instagram.com/accounts/login/"
 
     internal sealed interface InstagramAuthUrlAction {
         data object Allow : InstagramAuthUrlAction
@@ -241,7 +241,7 @@ object ProfileMediaExtractor {
     fun hasInstagramSession(): Boolean = !readLocalInstagramCookies().isNullOrBlank()
 
     internal fun isAllowedInstagramAuthNavigationHost(host: String?): Boolean = matchesAuthHost(host, setOf("instagram.com", "facebook.com", "meta.com", "threads.com", "threads.net"))
-    internal fun isAllowedInstagramAuthResourceHost(host: String?): Boolean = isAllowedInstagramAuthNavigationHost(host) || matchesAuthHost(host, setOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "facebook.net", "fb.com", "google.com", "gstatic.com", "recaptcha.net", "googleapis.com", "arkoselabs.com", "funcaptcha.com"))
+    internal fun isAllowedInstagramAuthResourceHost(host: String?): Boolean = isAllowedInstagramAuthNavigationHost(host) || matchesAuthHost(host, setOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "facebook.net", "fb.com", "ig.me", "tfbnw.net", "akamaihd.net", "whatsapp.com", "whatsapp.net", "google.com", "gstatic.com", "recaptcha.net", "googleapis.com", "arkoselabs.com", "funcaptcha.com", "cloudflare.com"))
     private fun matchesAuthHost(host: String?, domains: Set<String>): Boolean {
         val h = host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return false
         return domains.any { h == it || h.endsWith(".$it") }
@@ -255,6 +255,19 @@ object ProfileMediaExtractor {
         if (httpUrl.encodedPath.trim('/').isNotEmpty()) return false
         val query = httpUrl.encodedQuery?.lowercase(Locale.ROOT).orEmpty()
         return listOf("challenge", "checkpoint", "__coig_challenged", "two_factor", "confirm").none { it in query }
+    }
+
+    internal fun shouldAutoRedirectPreLoginSplash(
+        sawLoginForm: Boolean,
+        didPreLoginSplashRedirect: Boolean,
+        hasAuthInput: Boolean,
+        hasChallenge: Boolean,
+        hasSplashActionLink: Boolean,
+        currentUrl: String?,
+    ): Boolean {
+        if (sawLoginForm || didPreLoginSplashRedirect) return false
+        if (hasAuthInput || hasChallenge || !hasSplashActionLink) return false
+        return isUnauthenticatedInstagramRootLanding(currentUrl)
     }
 
     internal fun classifyInstagramAuthUrl(rawUrl: String?, isMainFrame: Boolean): InstagramAuthUrlAction {
@@ -299,6 +312,24 @@ object ProfileMediaExtractor {
         listOf("s320x320", "p320x320").any { url.contains(it, true) } -> 320
         listOf("s640x640", "p640x640").any { url.contains(it, true) } -> 640
         else -> 1080
+    }
+    internal fun extractAvatarAssetId(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val path = url.trim().substringBefore('?').substringBefore('#')
+        val fileName = path.substringAfterLast('/', "").trim().lowercase(Locale.ROOT)
+        if (fileName.isEmpty()) return null
+        val stem = fileName.replace(Regex("\\.(jpg|jpeg|png|webp|heic|gif)$"), "")
+        return stem.takeIf { it.isNotBlank() }
+    }
+    internal fun canAcceptSecondaryAvatarUpgrade(
+        liveAvatarUrl: String?,
+        secondaryCandidateUrl: String?,
+    ): Boolean {
+        if (secondaryCandidateUrl.isNullOrBlank()) return false
+        if (liveAvatarUrl.isNullOrBlank()) return true
+        val liveId = extractAvatarAssetId(liveAvatarUrl) ?: return false
+        val candidateId = extractAvatarAssetId(secondaryCandidateUrl) ?: return false
+        return liveId == candidateId
     }
     internal fun decodeHtmlEntitiesForUrl(raw: String): String = android.text.Html.fromHtml(raw.replace("&#064;", "@").replace("&#64;", "@").replace("&#x40;", "@").replace("&amp;", "&"), android.text.Html.FROM_HTML_MODE_LEGACY).toString()
     internal fun parseThreadsHdAvatarIfMatching(body: String, expectedUsername: String): String? {
@@ -740,7 +771,12 @@ object ProfileMediaExtractor {
 
     private fun fetchText(url: String): String {
         require(PlatformPolicyGuard.check(url) is LinkCheckResult.Allowed)
-        val request = Request.Builder().url(url).header("User-Agent", PublicLinkExtractor.DESKTOP_UA).build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", PublicLinkExtractor.DESKTOP_UA)
+            .header("Cache-Control", "no-cache")
+            .header("Pragma", "no-cache")
+            .build()
         return client.newCall(request).execute().use { if (!it.isSuccessful) error("HTTP ${it.code}"); it.body?.string().orEmpty() }
     }
 
@@ -792,7 +828,12 @@ object ProfileMediaExtractor {
         if (target.platform == LinkPlatform.FACEBOOK) {
             for (ua in listOf("Twitterbot/1.0", "facebookexternalhit/1.1", PublicLinkExtractor.MOBILE_UA)) {
                 val body = runCatching {
-                    val request = Request.Builder().url(target.canonicalUrl).header("User-Agent", ua).build()
+                    val request = Request.Builder()
+                        .url(target.canonicalUrl)
+                        .header("User-Agent", ua)
+                        .header("Cache-Control", "no-cache")
+                        .header("Pragma", "no-cache")
+                        .build()
                     client.newCall(request).execute().use { response ->
                         if (response.code != 200) "" else response.body?.string().orEmpty()
                     }
@@ -875,6 +916,8 @@ object ProfileMediaExtractor {
                         .header("User-Agent", ua)
                         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
                         .header("Accept-Language", "en-US,en;q=0.9")
+                        .header("Cache-Control", "no-cache")
+                        .header("Pragma", "no-cache")
                         .header("Sec-Fetch-Dest", "document")
                         .header("Sec-Fetch-Mode", "navigate")
                         .header("Sec-Fetch-Site", "none")
@@ -904,9 +947,10 @@ object ProfileMediaExtractor {
                     var bundle = infoPair?.second ?: ProfileBundle(target.platform, target.username, target.username, null)
                     fun avatarRank(url: String?) = avatarResolutionRank(url)
                     fun needsHdAvatar() = avatarResolutionRank(bundle.avatarUrl) < 1080
-                    fun merge(candidate: ProfileBundle?) {
+                    fun merge(candidate: ProfileBundle?, secondaryAvatarSource: Boolean = false) {
                         if (candidate == null) return
-                        val upgradeAvatar = avatarRank(candidate.avatarUrl) > avatarRank(bundle.avatarUrl)
+                        val allowAvatar = !secondaryAvatarSource || canAcceptSecondaryAvatarUpgrade(bundle.avatarUrl, candidate.avatarUrl)
+                        val upgradeAvatar = allowAvatar && avatarRank(candidate.avatarUrl) > avatarRank(bundle.avatarUrl)
                         bundle = bundle.copy(
                             displayName = candidate.displayName.takeIf { it.isNotBlank() && it != target.username } ?: bundle.displayName,
                             avatarUrl = if (upgradeAvatar) candidate.avatarUrl else bundle.avatarUrl,
@@ -959,7 +1003,7 @@ object ProfileMediaExtractor {
                             }
                         }
                     }
-                    // Tier 3: only accept the Threads avatar when canonical metadata matches this username.
+                    // Tier 3: only accept the Threads avatar when canonical metadata matches this username and asset matches live IG avatar.
                     if (needsHdAvatar()) {
                         runCatching {
                             val threadsClient = client.newBuilder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(8, TimeUnit.SECONDS).build()
@@ -969,18 +1013,18 @@ object ProfileMediaExtractor {
                                         parseThreadsHdAvatarIfMatching(response.body?.string().orEmpty(), target.username)
                                     }
                                 }.getOrNull()
-                                merge(ProfileBundle(target.platform, target.username, target.username, avatar))
+                                merge(ProfileBundle(target.platform, target.username, target.username, avatar), secondaryAvatarSource = true)
                                 if (!needsHdAvatar()) break
                             }
                         }
                     }
-                    // Tier 4: public embed and crawler metadata can still recover a usable avatar or public posts.
+                    // Tier 4: public embed and crawler metadata can still recover a usable avatar or public posts without overwriting newer live avatars.
                     if (needsHdAvatar() || (bundle.posts.isEmpty() && !bundle.isPrivate)) {
                         for ((fallbackUrl, ua) in listOf("${profileUrl}embed/" to PublicLinkExtractor.DESKTOP_UA, profileUrl to "Twitterbot/1.0")) {
                             runCatching {
                                 val body = load(documentRequest(fallbackUrl, ua))
-                                merge(parseInstagramPublicEmbedProfile(body, target.username))
-                                merge(ProfileBundle(target.platform, target.username, metaValue(body, "og:title") ?: target.username, metaImage(body)))
+                                merge(parseInstagramPublicEmbedProfile(body, target.username), secondaryAvatarSource = true)
+                                merge(ProfileBundle(target.platform, target.username, metaValue(body, "og:title") ?: target.username, metaImage(body)), secondaryAvatarSource = true)
                             }
                         }
                     }
@@ -1047,6 +1091,8 @@ object ProfileMediaExtractor {
                         .header("User-Agent", PublicLinkExtractor.MOBILE_UA)
                         .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                         .header("Accept-Language", "en-US,en;q=0.9")
+                        .header("Cache-Control", "no-cache")
+                        .header("Pragma", "no-cache")
                         .build()
                     val body = runCatching { client.newCall(req).execute().use { it.body?.string().orEmpty() } }.getOrDefault("")
                     val base = parseTikTokProfileHtml(body, target.username) ?: ProfileBundle(target.platform, target.username, target.username, null)
@@ -1177,14 +1223,18 @@ fun InstagramLoginDialog(
                         factory = { ctx ->
                             val container = FrameLayout(ctx)
                             var created: WebView? = null
-                            var rootAutoRedirectCount = 0
-                            resetRootRedirectGuard[0] = { rootAutoRedirectCount = 0 }
+                            var sawLoginForm = false
+                            var didPreLoginSplashRedirect = false
+                            resetRootRedirectGuard[0] = {
+                                sawLoginForm = false
+                                didPreLoginSplashRedirect = true
+                            }
                             runCatching {
                                 val wv = WebView(ctx).also { created = it }
+                                val cm = CookieManager.getInstance()
+                                cm.setAcceptCookie(true)
+                                cm.setAcceptThirdPartyCookies(wv, true)
                                 wv.apply {
-                                    val cm = CookieManager.getInstance()
-                                    cm.setAcceptCookie(true)
-                                    cm.setAcceptThirdPartyCookies(this, true)
                                     settings.javaScriptEnabled = true
                                     settings.domStorageEnabled = true
                                     settings.allowFileAccess = false
@@ -1242,42 +1292,50 @@ fun InstagramLoginDialog(
                                         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                             super.doUpdateVisitedHistory(view, url, isReload)
                                             canGoBack = view?.canGoBack() == true
+                                            if (!sawLoginForm && view != null && !loginCompleted.get() && !webViewDestroyed.get()) {
+                                                mainHandler.postDelayed({
+                                                    if (!sawLoginForm && !loginCompleted.get() && !webViewDestroyed.get()) {
+                                                        runCatching {
+                                                            view.evaluateJavascript(
+                                                                "!!document.querySelector('input[name=\"username\"],input[name=\"password\"],input[name=\"email\"],input[name=\"verificationCode\"],input[type=\"password\"]')",
+                                                            ) { res ->
+                                                                if (res == "true") sawLoginForm = true
+                                                            }
+                                                        }
+                                                    }
+                                                }, 250L)
+                                            }
                                             tryCompleteLogin()
                                         }
 
                                         override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                                             canGoBack = view?.canGoBack() == true
                                             if (tryCompleteLogin()) return
-                                            val currentUrl = finishedUrl.orEmpty()
-                                            val lowerUrl = currentUrl.lowercase(Locale.ROOT)
-                                            if ("/challenge" in lowerUrl || "/checkpoint" in lowerUrl) {
-                                                rootAutoRedirectCount = 0
-                                            }
-                                            if (!loginCompleted.get() &&
-                                                !ProfileMediaExtractor.hasInstagramSession() &&
-                                                ProfileMediaExtractor.isUnauthenticatedInstagramRootLanding(currentUrl) &&
-                                                rootAutoRedirectCount < 2 &&
-                                                view != null
-                                            ) {
-                                                mainHandler.postDelayed({
-                                                    if (loginCompleted.get() || webViewDestroyed.get() || ProfileMediaExtractor.hasInstagramSession()) return@postDelayed
-                                                    runCatching {
-                                                        view.evaluateJavascript(
-                                                            "(function(){var hasAuth=!!document.querySelector('input[name=\"username\"],input[name=\"password\"],input[name=\"email\"],input[name=\"verificationCode\"],input[type=\"password\"]');var hasChallenge=!!document.querySelector('iframe[src*=\"recaptcha\"],iframe[src*=\"challenge\"],iframe[src*=\"arkose\"],[id*=\"captcha\"]');return JSON.stringify({hasAuth:hasAuth,hasChallenge:hasChallenge,href:location.href});})()",
-                                                        ) { raw ->
-                                                            if (loginCompleted.get() || webViewDestroyed.get() || ProfileMediaExtractor.hasInstagramSession()) return@evaluateJavascript
-                                                            val inner = runCatching { (Json.parseToJsonElement(raw) as? JsonPrimitive)?.contentOrNull }.getOrNull() ?: return@evaluateJavascript
-                                                            val obj = runCatching { Json.parseToJsonElement(inner) as? JsonObject }.getOrNull() ?: return@evaluateJavascript
-                                                            val hasAuth = (obj["hasAuth"] as? JsonPrimitive)?.booleanOrNull == true
-                                                            val hasChallenge = (obj["hasChallenge"] as? JsonPrimitive)?.booleanOrNull == true
-                                                            val href = (obj["href"] as? JsonPrimitive)?.contentOrNull
-                                                            if (!hasAuth && !hasChallenge && ProfileMediaExtractor.isUnauthenticatedInstagramRootLanding(href) && rootAutoRedirectCount < 2) {
-                                                                rootAutoRedirectCount++
-                                                                view.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
-                                                            }
+                                            val activeView = view ?: return
+                                            val domProbeScript =
+                                                "(function(){var hasAuth=!!document.querySelector('input[name=\"username\"],input[name=\"password\"],input[name=\"email\"],input[name=\"verificationCode\"],input[type=\"password\"]');var hasChallenge=!!document.querySelector('iframe[src*=\"recaptcha\"],iframe[src*=\"challenge\"],iframe[src*=\"arkose\"],[id*=\"captcha\"]');var hasSplash=!!document.querySelector('a[href*=\"/accounts/login\"],a[href^=\"intent:\"],a[href^=\"instagram:\"]');return JSON.stringify({hasAuth:hasAuth,hasChallenge:hasChallenge,hasSplash:hasSplash,href:location.href});})()"
+                                            fun runDomCheck(allowRedirect: Boolean) {
+                                                if (loginCompleted.get() || webViewDestroyed.get() || ProfileMediaExtractor.hasInstagramSession()) return
+                                                runCatching {
+                                                    activeView.evaluateJavascript(domProbeScript) { raw ->
+                                                        if (loginCompleted.get() || webViewDestroyed.get() || ProfileMediaExtractor.hasInstagramSession()) return@evaluateJavascript
+                                                        val inner = runCatching { (Json.parseToJsonElement(raw) as? JsonPrimitive)?.contentOrNull }.getOrNull() ?: return@evaluateJavascript
+                                                        val obj = runCatching { Json.parseToJsonElement(inner) as? JsonObject }.getOrNull() ?: return@evaluateJavascript
+                                                        val hasAuth = (obj["hasAuth"] as? JsonPrimitive)?.booleanOrNull == true
+                                                        val hasChallenge = (obj["hasChallenge"] as? JsonPrimitive)?.booleanOrNull == true
+                                                        val hasSplash = (obj["hasSplash"] as? JsonPrimitive)?.booleanOrNull == true
+                                                        val href = (obj["href"] as? JsonPrimitive)?.contentOrNull
+                                                        if (hasAuth) sawLoginForm = true
+                                                        if (allowRedirect && ProfileMediaExtractor.shouldAutoRedirectPreLoginSplash(sawLoginForm, didPreLoginSplashRedirect, hasAuth, hasChallenge, hasSplash, href)) {
+                                                            didPreLoginSplashRedirect = true
+                                                            activeView.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
                                                         }
                                                     }
-                                                }, 400L)
+                                                }
+                                            }
+                                            mainHandler.postDelayed({ runDomCheck(allowRedirect = false) }, 250L)
+                                            if (!sawLoginForm && !didPreLoginSplashRedirect && ProfileMediaExtractor.isUnauthenticatedInstagramRootLanding(finishedUrl)) {
+                                                mainHandler.postDelayed({ runDomCheck(allowRedirect = true) }, 1_200L)
                                             }
                                         }
                                     }
@@ -1288,7 +1346,23 @@ fun InstagramLoginDialog(
                                 )
                                 webViewHolder[0] = wv
                                 activeWebView[0] = wv
-                                wv.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
+                                if (!ProfileMediaExtractor.hasInstagramSession()) {
+                                    runCatching { WebStorage.getInstance().deleteAllData() }
+                                    val started = runCatching {
+                                        cm.removeAllCookies {
+                                            runCatching { cm.flush() }
+                                            mainHandler.post {
+                                                if (!webViewDestroyed.get()) wv.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
+                                            }
+                                        }
+                                        true
+                                    }.getOrDefault(false)
+                                    if (!started) {
+                                        wv.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
+                                    }
+                                } else {
+                                    wv.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
+                                }
                             }.onFailure {
                                 webViewDestroyed.set(true)
                                 webViewHolder[0] = null
