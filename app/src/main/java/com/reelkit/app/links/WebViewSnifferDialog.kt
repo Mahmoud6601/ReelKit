@@ -374,9 +374,10 @@ fun WebViewSnifferDialog(
             runCatching {
                 val manager = runCatching { CookieManager.getInstance() }.getOrNull() ?: return@runCatching
                 if (visitedNonInstagramHost.get() || !ProfileMediaExtractor.hasInstagramSession()) {
-                    val instagramCookies = if (ProfileMediaExtractor.hasInstagramSession()) {
-                        runCatching { manager.getCookie("https://www.instagram.com/") }.getOrNull()
-                    } else null
+                    val instagramCookies = InstagramSessionStore.read()
+                        ?: if (ProfileMediaExtractor.hasInstagramSession()) {
+                            runCatching { manager.getCookie("https://www.instagram.com/") }.getOrNull()
+                        } else null
                     runCatching { WebStorage.getInstance().deleteAllData() }
                     runCatching {
                         manager.removeAllCookies {

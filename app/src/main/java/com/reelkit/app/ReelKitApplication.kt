@@ -20,6 +20,7 @@ class ReelKitApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        com.reelkit.app.links.InstagramSessionStore.init(this)
         cleanupStaleCache()
     }
 

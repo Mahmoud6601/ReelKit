@@ -1335,10 +1335,21 @@ fun LinkSaverScreen(
             onLoggedIn = { onInstagramSessionEstablished() },
             onDismiss = {
                 runCatching { android.webkit.CookieManager.getInstance().flush() }
-                if (ProfileMediaExtractor.hasInstagramSession()) {
+                if (InstagramSessionStore.read() != null) {
                     onInstagramSessionEstablished()
                 } else {
                     showInstagramLogin = false
+                    val raw = ProfileMediaExtractor.readRawWebViewInstagramCookies()
+                    if (!raw.isNullOrBlank()) {
+                        scope.launch {
+                            if (ProfileMediaExtractor.verifyInstagramSessionCookies(raw)) {
+                                if (!InstagramSessionStore.save(raw)) {
+                                    runCatching { android.util.Log.w("LinkSaverScreen", "Failed to persist Instagram session on dismiss") }
+                                }
+                                onInstagramSessionEstablished()
+                            }
+                        }
+                    }
                 }
             },
         )
