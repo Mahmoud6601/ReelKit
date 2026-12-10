@@ -504,16 +504,30 @@ fun LinkSaverScreen(
     with(model) {
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    var hasIgSession by remember { mutableStateOf(ProfileMediaExtractor.hasInstagramSession()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 output = output?.takeIf { it.isFile }
                 batchOutputs = batchOutputs.filter { it.isFile }
+                hasIgSession = ProfileMediaExtractor.hasInstagramSession()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(profileBundle?.isLoggedIn) {
+        hasIgSession = ProfileMediaExtractor.hasInstagramSession()
+    }
+    fun onInstagramSessionEstablished() {
+        showInstagramLogin = false
+        hasIgSession = ProfileMediaExtractor.hasInstagramSession()
+        error = null
+        when {
+            profileTarget != null -> loadProfile(profileTarget!!)
+            url.isNotBlank() -> checkAndFetch(url)
+        }
     }
     val prefs by container.preferences.preferences.collectAsStateWithLifecycle(initialValue = null as UserPreferences?)
     val accepted = prefs?.disclaimerAccepted
@@ -612,6 +626,40 @@ fun LinkSaverScreen(
                         onClick = { checkAndFetch(url) },
                         enabled = url.isNotBlank() && !busy,
                     )
+                    val isIgUrl = (PlatformPolicyGuard.check(url) as? LinkCheckResult.Allowed)?.platform == LinkPlatform.INSTAGRAM
+                    if (hasIgSession || isIgUrl) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(if (hasIgSession) R.string.instagram_session_active else R.string.instagram_sign_in),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hasIgSession) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            TextButton(
+                                onClick = {
+                                    if (hasIgSession) {
+                                        ProfileMediaExtractor.clearLocalInstagramCookies()
+                                        hasIgSession = false
+                                        when {
+                                            profileTarget != null -> loadProfile(profileTarget!!)
+                                            url.isNotBlank() -> checkAndFetch(url)
+                                        }
+                                    } else {
+                                        showInstagramLogin = true
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(stringResource(if (hasIgSession) R.string.instagram_sign_out else R.string.instagram_sign_in))
+                            }
+                        }
+                    }
                 }
 
                 if (busy) {
@@ -724,7 +772,11 @@ fun LinkSaverScreen(
                                 onClick = {
                                     if (bundle.isLoggedIn) {
                                         ProfileMediaExtractor.clearLocalInstagramCookies()
-                                        profileTarget?.let(::loadProfile) ?: checkAndFetch(url)
+                                        hasIgSession = false
+                                        when {
+                                            profileTarget != null -> loadProfile(profileTarget!!)
+                                            url.isNotBlank() -> checkAndFetch(url)
+                                        }
                                     } else {
                                         showInstagramLogin = true
                                     }
@@ -1280,11 +1332,15 @@ fun LinkSaverScreen(
     }
     if (showInstagramLogin) {
         InstagramLoginDialog(
-            onLoggedIn = {
-                showInstagramLogin = false
-                profileTarget?.let(::loadProfile) ?: checkAndFetch(url)
+            onLoggedIn = { onInstagramSessionEstablished() },
+            onDismiss = {
+                runCatching { android.webkit.CookieManager.getInstance().flush() }
+                if (ProfileMediaExtractor.hasInstagramSession()) {
+                    onInstagramSessionEstablished()
+                } else {
+                    showInstagramLogin = false
+                }
             },
-            onDismiss = { showInstagramLogin = false },
         )
     }
 }

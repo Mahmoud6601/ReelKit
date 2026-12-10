@@ -384,4 +384,6 @@
     <string name="private_profile_posts_unavailable">هذا الحساب خاص. يمكنك تنزيل صورة البروفايل، أو تسجيل الدخول بحساب متابِع مسموح له لعرض المنشورات.</string>
     <string name="vault_biometric_short">البصمة</string>
     <string name="instagram_hd_avatar_login_hint">سجّل الدخول إلى إنستغرام لتحميل صورة البروفايل بدقة 1080p الكاملة</string>
+    <string name="instagram_open_login_form">صفحة الدخول</string>
+    <string name="instagram_session_active">تم تسجيل الدخول لإنستغرام</string>
 </resources>

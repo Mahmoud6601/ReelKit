@@ -7,9 +7,11 @@ import android.os.Looper
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -21,17 +23,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +52,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.reelkit.app.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -52,6 +62,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import okhttp3.Cookie
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.ByteArrayInputStream
@@ -218,15 +230,65 @@ object ProfileMediaExtractor {
         }
     }
 
+    internal const val INSTAGRAM_WEB_LOGIN_URL = "https://www.instagram.com/accounts/login/?source=auth_switcher"
+
+    internal sealed interface InstagramAuthUrlAction {
+        data object Allow : InstagramAuthUrlAction
+        data class RedirectMainFrame(val targetHttpsUrl: String) : InstagramAuthUrlAction
+        data object Block : InstagramAuthUrlAction
+    }
+
     fun hasInstagramSession(): Boolean = !readLocalInstagramCookies().isNullOrBlank()
 
     internal fun isAllowedInstagramAuthNavigationHost(host: String?): Boolean = matchesAuthHost(host, setOf("instagram.com", "facebook.com", "meta.com", "threads.com", "threads.net"))
-    internal fun isAllowedInstagramAuthResourceHost(host: String?): Boolean = isAllowedInstagramAuthNavigationHost(host) || matchesAuthHost(host, setOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "facebook.net", "google.com", "gstatic.com", "recaptcha.net", "googleapis.com"))
+    internal fun isAllowedInstagramAuthResourceHost(host: String?): Boolean = isAllowedInstagramAuthNavigationHost(host) || matchesAuthHost(host, setOf("cdninstagram.com", "fbcdn.net", "fbsbx.com", "facebook.net", "fb.com", "google.com", "gstatic.com", "recaptcha.net", "googleapis.com", "arkoselabs.com", "funcaptcha.com"))
     private fun matchesAuthHost(host: String?, domains: Set<String>): Boolean {
         val h = host?.trim()?.trimEnd('.')?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return false
         return domains.any { h == it || h.endsWith(".$it") }
     }
     internal fun isAllowedInstagramAuthHost(host: String?) = isAllowedInstagramAuthResourceHost(host)
+    internal fun isUnauthenticatedInstagramRootLanding(rawUrl: String?): Boolean {
+        val httpUrl = rawUrl?.trim()?.toHttpUrlOrNull() ?: return false
+        if (!httpUrl.isHttps) return false
+        val host = httpUrl.host.lowercase(Locale.ROOT)
+        if (host !in setOf("instagram.com", "www.instagram.com", "m.instagram.com")) return false
+        if (httpUrl.encodedPath.trim('/').isNotEmpty()) return false
+        val query = httpUrl.encodedQuery?.lowercase(Locale.ROOT).orEmpty()
+        return listOf("challenge", "checkpoint", "__coig_challenged", "two_factor", "confirm").none { it in query }
+    }
+
+    internal fun classifyInstagramAuthUrl(rawUrl: String?, isMainFrame: Boolean): InstagramAuthUrlAction {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return InstagramAuthUrlAction.Block
+        val scheme = trimmed.substringBefore(':', "").lowercase(Locale.ROOT)
+        if (!isMainFrame && scheme in setOf("about", "data", "blob")) return InstagramAuthUrlAction.Allow
+        if (isMainFrame && trimmed.equals("about:blank", ignoreCase = true)) return InstagramAuthUrlAction.Allow
+        if (scheme in setOf("intent", "instagram", "fb", "threads", "market")) {
+            if (!isMainFrame) return InstagramAuthUrlAction.Block
+            val fallbackRaw = trimmed.split(';').firstOrNull { it.startsWith("S.browser_fallback_url=", ignoreCase = true) }
+                ?.substringAfter('=')
+                ?.let { runCatching { Uri.decode(it) }.getOrNull() }
+                ?.trim()
+            if (!fallbackRaw.isNullOrBlank() &&
+                classifyInstagramAuthUrl(fallbackRaw, isMainFrame = true) == InstagramAuthUrlAction.Allow &&
+                !isUnauthenticatedInstagramRootLanding(fallbackRaw)
+            ) {
+                return InstagramAuthUrlAction.RedirectMainFrame(fallbackRaw)
+            }
+            return InstagramAuthUrlAction.RedirectMainFrame(INSTAGRAM_WEB_LOGIN_URL)
+        }
+        if (scheme != "https") return InstagramAuthUrlAction.Block
+        val httpUrl = trimmed.toHttpUrlOrNull() ?: return InstagramAuthUrlAction.Block
+        if (PlatformPolicyGuard.isBlockedHost(httpUrl.host) || PlatformPolicyGuard.isDisallowedLiteralHost(httpUrl.host)) {
+            return InstagramAuthUrlAction.Block
+        }
+        return if (isMainFrame) {
+            if (isAllowedInstagramAuthNavigationHost(httpUrl.host)) InstagramAuthUrlAction.Allow else InstagramAuthUrlAction.Block
+        } else {
+            if (isAllowedInstagramAuthResourceHost(httpUrl.host)) InstagramAuthUrlAction.Allow else InstagramAuthUrlAction.Block
+        }
+    }
+
     internal fun cleanWebViewAuthUserAgent(rawUa: String?): String {
         if (rawUa.isNullOrBlank()) return PublicLinkExtractor.MOBILE_UA
         return rawUa.replace(Regex("; wv", RegexOption.IGNORE_CASE), "").replace(Regex("Version/\\d+\\.\\d+\\s+"), "").replace(Regex("\\s+"), " ").trim()
@@ -263,12 +325,58 @@ object ProfileMediaExtractor {
         .header("x-ig-app-id", "567067343").header("Accept", "*/*").header("Accept-Language", "en-US")
         .apply { if (!cookies.isNullOrBlank()) header("Cookie", cookies) }.build()
 
+    internal fun parseInstagramCookieMap(rawCookies: String?): LinkedHashMap<String, String> {
+        val pairs = LinkedHashMap<String, String>()
+        rawCookies?.split(';')?.forEach { part ->
+            val idx = part.indexOf('=')
+            if (idx > 0) {
+                val name = part.substring(0, idx).trim()
+                val value = part.substring(idx + 1).trim()
+                if (name.isNotEmpty()) pairs[name] = value
+            }
+        }
+        return pairs
+    }
+
+    internal fun hasValidInstagramSessionCookie(rawCookies: String?): Boolean {
+        val sessionId = parseInstagramCookieMap(rawCookies)["sessionid"] ?: return false
+        val unquoted = sessionId.trim().removeSurrounding("\"")
+        if (unquoted.length < 8) return false
+        val lower = unquoted.lowercase(Locale.ROOT)
+        return lower !in setOf("deleted", "null", "none")
+    }
+
+    internal fun seedInstagramSessionCookies(jar: InMemoryCookieJar, rawCookies: String?) {
+        if (!hasValidInstagramSessionCookie(rawCookies)) return
+        val instagramUrl = "https://www.instagram.com/".toHttpUrlOrNull() ?: return
+        val cookies = parseInstagramCookieMap(rawCookies).entries.mapNotNull { (name, value) ->
+            Cookie.parse(instagramUrl, "$name=$value; Domain=.instagram.com; Path=/; Secure")
+        }
+        if (cookies.isNotEmpty()) jar.saveFromResponse(instagramUrl, cookies)
+    }
+
+    internal fun isInstagramLoginRequiredPayload(body: String, finalUrl: String? = null): Boolean {
+        val path = finalUrl?.toHttpUrlOrNull()?.encodedPath?.lowercase(Locale.ROOT).orEmpty()
+        if (path.startsWith("/accounts/login")) return true
+        if (body.isBlank()) return false
+        val obj = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return false
+        val status = (obj["status"] as? JsonPrimitive)?.contentOrNull
+        val msg = (obj["message"] as? JsonPrimitive)?.contentOrNull?.lowercase(Locale.ROOT).orEmpty()
+        val requireLogin = (obj["require_login"] as? JsonPrimitive)?.booleanOrNull == true
+        return requireLogin || (status == "fail" && msg in setOf("login_required", "checkpoint_required"))
+    }
+
     fun readLocalInstagramCookies(): String? = runCatching {
-        val raw = CookieManager.getInstance().getCookie("https://www.instagram.com/")
-        raw?.takeIf { "sessionid=" in it }
+        val cm = CookieManager.getInstance()
+        val merged = LinkedHashMap<String, String>()
+        merged.putAll(parseInstagramCookieMap(cm.getCookie("https://i.instagram.com/")))
+        merged.putAll(parseInstagramCookieMap(cm.getCookie("https://www.instagram.com/")))
+        val joined = merged.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        joined.takeIf { hasValidInstagramSessionCookie(it) }
     }.getOrNull()
 
     fun clearLocalInstagramCookies() {
+        runCatching { WebStorage.getInstance().deleteAllData() }
         runCatching {
             CookieManager.getInstance().removeAllCookies(null)
             CookieManager.getInstance().flush()
@@ -738,7 +846,7 @@ object ProfileMediaExtractor {
         runCatching {
             when (target.platform) {
                 LinkPlatform.INSTAGRAM -> {
-                    val hasSession = !sessionCookies.isNullOrBlank() && "sessionid=" in sessionCookies
+                    var hasSession = hasValidInstagramSessionCookie(sessionCookies)
                     if (!hasSession) unauthenticatedHighlight(target)?.let { return@runCatching it }
                     if (hasSession && target.directHighlightId != null) {
                         val hItems = fetchInstagramHighlightItems(target.directHighlightId, sessionCookies!!).getOrDefault(emptyList())
@@ -757,9 +865,11 @@ object ProfileMediaExtractor {
                     }
 
                     val jar = InMemoryCookieJar()
+                    if (hasSession) seedInstagramSessionCookies(jar, sessionCookies)
                     val localClient = client.newBuilder().cookieJar(jar).build()
                     val profileUrl = "https://www.instagram.com/${Uri.encode(target.username)}/"
                     val apiUrl = "https://www.instagram.com/api/v1/users/web_profile_info/?username=${Uri.encode(target.username)}"
+                    var apiLoginRequired = false
                     fun documentRequest(url: String, ua: String = PublicLinkExtractor.DESKTOP_UA) = Request.Builder()
                         .url(url)
                         .header("User-Agent", ua)
@@ -773,11 +883,16 @@ object ProfileMediaExtractor {
                         if (!response.isSuccessful) error("HTTP ${response.code}")
                         response.body?.string().orEmpty()
                     }
-                    fun apiProfile(): Pair<String?, ProfileBundle?> = parseInstagramAuthProfileJson(
-                        load(igApiRequest(apiUrl, sessionCookies ?: jar.cookieHeaderFor(apiUrl, profileUrl), profileUrl)),
-                        target.username,
-                        sessionCookies,
-                    )
+                    fun apiProfile(): Pair<String?, ProfileBundle?> {
+                        return localClient.newCall(igApiRequest(apiUrl, sessionCookies ?: jar.cookieHeaderFor(apiUrl, profileUrl), profileUrl)).execute().use { response ->
+                            val body = response.body?.string().orEmpty()
+                            if (response.code == 401 || isInstagramLoginRequiredPayload(body, response.request.url.toString())) {
+                                apiLoginRequired = true
+                            }
+                            if (!response.isSuccessful) error("HTTP ${response.code}")
+                            parseInstagramAuthProfileJson(body, target.username, sessionCookies)
+                        }
+                    }
                     // Tier 1: direct profile API, then a fresh browser-cookie session if needed.
                     var infoPair = runCatching { apiProfile() }.getOrNull()
                     var documentBody: String? = null
@@ -871,14 +986,45 @@ object ProfileMediaExtractor {
                     }
                     if (bundle.avatarUrl == null && bundle.posts.isEmpty()) throw ProfileNotFoundException()
                     val cookies = sessionCookies ?: jar.cookieHeaderFor(apiUrl, profileUrl)
+                    var storiesLoginRequired = false
                     val stories = if (!hasSession || userId == null) emptyList() else runCatching {
-                        val body = load(igApiRequest("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$userId", cookies, profileUrl))
-                        parseInstagramReelItems(json.parseToJsonElement(body), sessionCookies)
+                        localClient.newCall(igApiRequest("https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=$userId", cookies, profileUrl)).execute().use { response ->
+                            val body = response.body?.string().orEmpty()
+                            if (response.code == 401 || isInstagramLoginRequiredPayload(body, response.request.url.toString())) {
+                                storiesLoginRequired = true
+                                emptyList()
+                            } else if (!response.isSuccessful) {
+                                emptyList()
+                            } else {
+                                parseInstagramReelItems(json.parseToJsonElement(body), sessionCookies)
+                            }
+                        }
                     }.getOrDefault(emptyList())
+                    var highlightsLoginRequired = false
                     val highlights = if (!hasSession || userId == null) emptyList() else runCatching {
-                        val body = load(igApiRequest("https://www.instagram.com/api/v1/highlights/$userId/highlights_tray/", cookies, profileUrl))
-                        parseInstagramHighlightsTray(json.parseToJsonElement(body))
+                        localClient.newCall(igApiRequest("https://www.instagram.com/api/v1/highlights/$userId/highlights_tray/", cookies, profileUrl)).execute().use { response ->
+                            val body = response.body?.string().orEmpty()
+                            if (response.code == 401 || isInstagramLoginRequiredPayload(body, response.request.url.toString())) {
+                                highlightsLoginRequired = true
+                                emptyList()
+                            } else if (!response.isSuccessful) {
+                                emptyList()
+                            } else {
+                                parseInstagramHighlightsTray(json.parseToJsonElement(body))
+                            }
+                        }
                     }.getOrDefault(emptyList())
+                    val confirmedSessionExpired = hasSession &&
+                        stories.isEmpty() &&
+                        highlights.isEmpty() &&
+                        ((storiesLoginRequired && highlightsLoginRequired) || (apiLoginRequired && (storiesLoginRequired || highlightsLoginRequired)))
+                    val effectiveSessionValid = if (confirmedSessionExpired) {
+                        clearLocalInstagramCookies()
+                        hasSession = false
+                        false
+                    } else {
+                        hasSession
+                    }
                     bundle.copy(
                         avatarQualityLabel = if (bundle.avatarUrl == null) null else when {
                             avatarResolutionRank(bundle.avatarUrl) >= 1080 -> "1080p Full HD"
@@ -887,12 +1033,12 @@ object ProfileMediaExtractor {
                         },
                         stories = stories,
                         highlights = highlights,
-                        isLoggedIn = hasSession,
-                        storiesRequireLogin = !hasSession,
-                        highlightsRequireLogin = !hasSession,
+                        isLoggedIn = effectiveSessionValid,
+                        storiesRequireLogin = !effectiveSessionValid,
+                        highlightsRequireLogin = !effectiveSessionValid,
                         directHighlightId = target.directHighlightId,
                         initialSection = target.initialSection,
-                        sessionCookies = sessionCookies,
+                        sessionCookies = if (effectiveSessionValid) sessionCookies else null,
                     )
                 }
                 LinkPlatform.TIKTOK -> {
@@ -935,8 +1081,13 @@ fun InstagramLoginDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val latestOnLoggedIn by rememberUpdatedState(onLoggedIn)
     var webViewEpoch by remember { mutableIntStateOf(0) }
     var webViewError by remember { mutableStateOf<String?>(null) }
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var canGoBack by remember { mutableStateOf(false) }
+    val activeWebView = remember { arrayOfNulls<WebView>(1) }
+    val resetRootRedirectGuard = remember { arrayOfNulls<() -> Unit>(1) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(Unit) {
         onDispose { mainHandler.removeCallbacksAndMessages(null) }
@@ -949,11 +1100,40 @@ fun InstagramLoginDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.instagram_sign_in), style = MaterialTheme.typography.titleLarge)
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text(stringResource(R.string.close)) }
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (canGoBack) {
+                            IconButton(
+                                onClick = {
+                                    val wv = activeWebView[0]
+                                    if (wv?.canGoBack() == true) wv.goBack()
+                                },
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.close))
+                            }
+                        }
+                        Text(stringResource(R.string.instagram_sign_in), style = MaterialTheme.typography.titleLarge)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(
+                            onClick = {
+                                webViewError = null
+                                resetRootRedirectGuard[0]?.invoke()
+                                activeWebView[0]?.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(stringResource(R.string.instagram_open_login_form)) }
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(stringResource(R.string.close)) }
+                    }
+                }
+                if (loadProgress in 1..99) {
+                    LinearProgressIndicator(progress = { loadProgress / 100f }, modifier = Modifier.fillMaxWidth())
                 }
                 webViewError?.let { error ->
                     Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
@@ -975,11 +1155,19 @@ fun InstagramLoginDialog(
                 }
                 key(webViewEpoch) {
                     val loginCompleted = remember(webViewEpoch) { AtomicBoolean(false) }
-                    fun tryCompleteLogin() {
+                    fun tryCompleteLogin(): Boolean {
                         runCatching { CookieManager.getInstance().flush() }
                         val cookies = ProfileMediaExtractor.readLocalInstagramCookies()
                         if (!cookies.isNullOrBlank() && loginCompleted.compareAndSet(false, true)) {
-                            mainHandler.post { onLoggedIn(cookies) }
+                            mainHandler.post { latestOnLoggedIn(cookies) }
+                            return true
+                        }
+                        return loginCompleted.get()
+                    }
+                    LaunchedEffect(webViewEpoch) {
+                        while (!loginCompleted.get()) {
+                            delay(500L)
+                            if (tryCompleteLogin()) break
                         }
                     }
                     val webViewDestroyed = remember(webViewEpoch) { AtomicBoolean(false) }
@@ -989,6 +1177,8 @@ fun InstagramLoginDialog(
                         factory = { ctx ->
                             val container = FrameLayout(ctx)
                             var created: WebView? = null
+                            var rootAutoRedirectCount = 0
+                            resetRootRedirectGuard[0] = { rootAutoRedirectCount = 0 }
                             runCatching {
                                 val wv = WebView(ctx).also { created = it }
                                 wv.apply {
@@ -1001,12 +1191,19 @@ fun InstagramLoginDialog(
                                     settings.allowContentAccess = false
                                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                     settings.userAgentString = ProfileMediaExtractor.cleanWebViewAuthUserAgent(runCatching { WebSettings.getDefaultUserAgent(ctx) }.getOrNull())
-                                    settings.javaScriptCanOpenWindowsAutomatically = true
-                                    webChromeClient = android.webkit.WebChromeClient()
+                                    settings.setSupportMultipleWindows(false)
+                                    settings.javaScriptCanOpenWindowsAutomatically = false
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                            loadProgress = newProgress
+                                            if (newProgress == 100) tryCompleteLogin()
+                                        }
+                                    }
                                     webViewClient = object : WebViewClient() {
                                         override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                                             webViewDestroyed.set(true)
                                             webViewHolder[0] = null
+                                            if (activeWebView[0] === view) activeWebView[0] = null
                                             detachAndDestroyDeadWebView(view)
                                             mainHandler.post { webViewError = context.getString(R.string.webview_unavailable) }
                                             return true
@@ -1015,31 +1212,73 @@ fun InstagramLoginDialog(
                                         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                             val next = request?.url?.toString().orEmpty()
                                             val isMainFrame = request?.isForMainFrame != false
-                                            if (!isMainFrame && next.substringBefore(':').equals("about", true)) return false
-                                            val check = PlatformPolicyGuard.check(next)
-                                            val host = runCatching { URI(next).host }.getOrNull()
-                                            return !(check is LinkCheckResult.Allowed && (if (isMainFrame) ProfileMediaExtractor.isAllowedInstagramAuthNavigationHost(host) else ProfileMediaExtractor.isAllowedInstagramAuthResourceHost(host)))
+                                            return when (val action = ProfileMediaExtractor.classifyInstagramAuthUrl(next, isMainFrame)) {
+                                                ProfileMediaExtractor.InstagramAuthUrlAction.Allow -> false
+                                                is ProfileMediaExtractor.InstagramAuthUrlAction.RedirectMainFrame -> {
+                                                    if (!tryCompleteLogin()) {
+                                                        mainHandler.post { view?.loadUrl(action.targetHttpsUrl) }
+                                                    }
+                                                    true
+                                                }
+                                                ProfileMediaExtractor.InstagramAuthUrlAction.Block -> true
+                                            }
                                         }
 
                                         override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                                             val next = request?.url?.toString().orEmpty()
-                                            val scheme = next.substringBefore(':').lowercase(Locale.ROOT)
-                                            if (scheme in setOf("data", "blob", "about")) return null
-                                            val status = PlatformPolicyGuard.check(next)
-                                            val host = runCatching { URI(next).host }.getOrNull()
-                                            if (status !is LinkCheckResult.Allowed || !ProfileMediaExtractor.isAllowedInstagramAuthResourceHost(host)) {
+                                            val isMainFrame = request?.isForMainFrame == true
+                                            if (ProfileMediaExtractor.classifyInstagramAuthUrl(next, isMainFrame) != ProfileMediaExtractor.InstagramAuthUrlAction.Allow) {
                                                 return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
                                             }
                                             return super.shouldInterceptRequest(view, request)
                                         }
 
+                                        override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                            super.onPageCommitVisible(view, url)
+                                            canGoBack = view?.canGoBack() == true
+                                            tryCompleteLogin()
+                                        }
+
                                         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                             super.doUpdateVisitedHistory(view, url, isReload)
+                                            canGoBack = view?.canGoBack() == true
                                             tryCompleteLogin()
                                         }
 
                                         override fun onPageFinished(view: WebView?, finishedUrl: String?) {
-                                            tryCompleteLogin()
+                                            canGoBack = view?.canGoBack() == true
+                                            if (tryCompleteLogin()) return
+                                            val currentUrl = finishedUrl.orEmpty()
+                                            val lowerUrl = currentUrl.lowercase(Locale.ROOT)
+                                            if ("/challenge" in lowerUrl || "/checkpoint" in lowerUrl) {
+                                                rootAutoRedirectCount = 0
+                                            }
+                                            if (!loginCompleted.get() &&
+                                                !ProfileMediaExtractor.hasInstagramSession() &&
+                                                ProfileMediaExtractor.isUnauthenticatedInstagramRootLanding(currentUrl) &&
+                                                rootAutoRedirectCount < 2 &&
+                                                view != null
+                                            ) {
+                                                mainHandler.postDelayed({
+                                                    if (loginCompleted.get() || webViewDestroyed.get() || ProfileMediaExtractor.hasInstagramSession()) return@postDelayed
+                                                    runCatching {
+                                                        view.evaluateJavascript(
+                                                            "(function(){var hasAuth=!!document.querySelector('input[name=\"username\"],input[name=\"password\"],input[name=\"email\"],input[name=\"verificationCode\"],input[type=\"password\"]');var hasChallenge=!!document.querySelector('iframe[src*=\"recaptcha\"],iframe[src*=\"challenge\"],iframe[src*=\"arkose\"],[id*=\"captcha\"]');return JSON.stringify({hasAuth:hasAuth,hasChallenge:hasChallenge,href:location.href});})()",
+                                                        ) { raw ->
+                                                            if (loginCompleted.get() || webViewDestroyed.get() || ProfileMediaExtractor.hasInstagramSession()) return@evaluateJavascript
+                                                            val inner = runCatching { (Json.parseToJsonElement(raw) as? JsonPrimitive)?.contentOrNull }.getOrNull() ?: return@evaluateJavascript
+                                                            val obj = runCatching { Json.parseToJsonElement(inner) as? JsonObject }.getOrNull() ?: return@evaluateJavascript
+                                                            val hasAuth = (obj["hasAuth"] as? JsonPrimitive)?.booleanOrNull == true
+                                                            val hasChallenge = (obj["hasChallenge"] as? JsonPrimitive)?.booleanOrNull == true
+                                                            val href = (obj["href"] as? JsonPrimitive)?.contentOrNull
+                                                            if (!hasAuth && !hasChallenge && ProfileMediaExtractor.isUnauthenticatedInstagramRootLanding(href) && rootAutoRedirectCount < 2) {
+                                                                rootAutoRedirectCount++
+                                                                view.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
+                                                            }
+                                                        }
+                                                    }
+                                                }, 400L)
+                                            }
                                         }
                                     }
                                 }
@@ -1048,10 +1287,12 @@ fun InstagramLoginDialog(
                                     FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
                                 )
                                 webViewHolder[0] = wv
-                                wv.loadUrl("https://www.instagram.com/accounts/login/")
+                                activeWebView[0] = wv
+                                wv.loadUrl(ProfileMediaExtractor.INSTAGRAM_WEB_LOGIN_URL)
                             }.onFailure {
                                 webViewDestroyed.set(true)
                                 webViewHolder[0] = null
+                                activeWebView[0] = null
                                 detachAndDestroyDeadWebView(created)
                                 webViewError = context.getString(R.string.webview_unavailable)
                             }
@@ -1060,6 +1301,7 @@ fun InstagramLoginDialog(
                         onRelease = { container ->
                             val webView = webViewHolder[0]
                             webViewHolder[0] = null
+                            if (activeWebView[0] === webView) activeWebView[0] = null
                             if (webView != null && webViewDestroyed.compareAndSet(false, true)) {
                                 detachAndDestroyDeadWebView(webView)
                             }

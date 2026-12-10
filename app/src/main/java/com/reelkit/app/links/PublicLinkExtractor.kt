@@ -888,6 +888,19 @@ object PublicLinkExtractor {
         return jsonBase + query + fragment
     }
 
+    internal fun instagramShortcodeToMediaId(shortcode: String): String? {
+        if (shortcode.length !in 5..12) return null
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        var acc = java.math.BigInteger.ZERO
+        val base = java.math.BigInteger.valueOf(64L)
+        for (ch in shortcode) {
+            val idx = alphabet.indexOf(ch)
+            if (idx < 0) return null
+            acc = acc.multiply(base).add(java.math.BigInteger.valueOf(idx.toLong()))
+        }
+        return acc.toString()
+    }
+
     internal fun buildInstagramEmbedUrls(url: String): List<String> {
         val match = Regex("""/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE).find(url)
         val code = match?.groupValues?.getOrNull(1)
@@ -1116,19 +1129,35 @@ object PublicLinkExtractor {
             }
             val jar = InMemoryCookieJar()
             val localClient = client.newBuilder().cookieJar(jar).build()
+            val initialIgSession = ProfileMediaExtractor.readLocalInstagramCookies()
+            var seededIgSession = false
+            if (!initialIgSession.isNullOrBlank() &&
+                (platform == LinkPlatform.INSTAGRAM || url.contains("instagram.com", true) || url.contains("instagr.am", true))
+            ) {
+                ProfileMediaExtractor.seedInstagramSessionCookies(jar, initialIgSession)
+                seededIgSession = true
+            }
             val canonical = if (Regex("""(vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com/t/|pin\.it/|redd\.it/|t\.co/|bit\.ly/|tinyurl\.com/|fb\.watch/|l\.facebook\.com/|/share/|/s/)""", RegexOption.IGNORE_CASE).containsMatchIn(url)) resolveRedirectUrl(localClient, url, DESKTOP_UA) ?: url else url
             val canonicalCheck = PlatformPolicyGuard.check(canonical)
             if (canonicalCheck == LinkCheckResult.BlockedYouTube) throw SecurityException("YouTube links are blocked by policy")
             if (canonicalCheck !is LinkCheckResult.Allowed) throw IllegalArgumentException("Unsupported or invalid redirect target")
             val effectivePlatform = if (platform == LinkPlatform.OTHER_PUBLIC || canonicalCheck.platform != LinkPlatform.DIRECT_MEDIA) canonicalCheck.platform else platform
-            val attempts = buildAttempts(canonical, effectivePlatform, localClient)
-            val session = if (effectivePlatform == LinkPlatform.INSTAGRAM) ProfileMediaExtractor.readLocalInstagramCookies() else null
-            if (!session.isNullOrBlank()) {
-                val instagramUrl = "https://www.instagram.com/".toHttpUrlOrNull()!!
-                val cookies = session.split(';').mapNotNull { part ->
-                    Cookie.parse(instagramUrl, "${part.trim()}; Domain=.instagram.com; Path=/; Secure")
+            val session = if (effectivePlatform == LinkPlatform.INSTAGRAM) initialIgSession else null
+            if (effectivePlatform == LinkPlatform.INSTAGRAM && !session.isNullOrBlank() && !seededIgSession) {
+                ProfileMediaExtractor.seedInstagramSessionCookies(jar, session)
+            }
+            val baseAttempts = buildAttempts(canonical, effectivePlatform, localClient)
+            val attempts = if (effectivePlatform == LinkPlatform.INSTAGRAM && !session.isNullOrBlank()) {
+                val shortcode = Regex("""/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+                    .find(canonical)?.groupValues?.getOrNull(1)
+                val mediaId = shortcode?.let(::instagramShortcodeToMediaId)
+                if (mediaId != null) {
+                    listOf(FetchAttempt("https://www.instagram.com/api/v1/media/$mediaId/info/", DESKTOP_UA, isApi = true)) + baseAttempts
+                } else {
+                    baseAttempts
                 }
-                jar.saveFromResponse(instagramUrl, cookies)
+            } else {
+                baseAttempts
             }
             val responses = mutableListOf<Triple<String, String, String>>()
             var progressiveFallbackUrl: String? = null
@@ -1145,9 +1174,15 @@ object PublicLinkExtractor {
 
             for (attempt in attempts) {
                 try {
-                    val request = buildNavigationRequest(attempt.targetUrl, attempt.userAgent, attempt.isApi).newBuilder().apply {
-                        if (effectivePlatform == LinkPlatform.INSTAGRAM) header("x-ig-app-id", "936619743392459")
-                    }.build()
+                    val request = if (effectivePlatform == LinkPlatform.INSTAGRAM && attempt.isApi) {
+                        ProfileMediaExtractor.igApiRequest(
+                            attempt.targetUrl,
+                            session ?: jar.cookieHeaderFor(attempt.targetUrl, canonical),
+                            "https://www.instagram.com/",
+                        )
+                    } else {
+                        buildNavigationRequest(attempt.targetUrl, attempt.userAgent, attempt.isApi)
+                    }
                     localClient.newCall(request).execute().use { response ->
                         if (!response.isSuccessful) error("HTTP ${response.code}")
                         val previousVideo = videoUrl

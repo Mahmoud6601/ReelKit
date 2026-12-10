@@ -34,6 +34,11 @@ object PlatformPolicyGuard {
 
     fun isBlockedUrl(url: String): Boolean = check(url) == LinkCheckResult.BlockedYouTube
 
+    internal fun isBlockedHost(host: String): Boolean {
+        val rawHost = host.trim().trimEnd('.').lowercase(Locale.ROOT).removePrefix("www.")
+        return blocked.any { rawHost == it || rawHost.endsWith(".$it") }
+    }
+
     fun isSafePublicInetAddress(addr: InetAddress): Boolean {
         if (addr.isAnyLocalAddress ||
             addr.isLoopbackAddress ||
@@ -125,7 +130,7 @@ object PlatformPolicyGuard {
         return a >= 224
     }
 
-    private fun isDisallowedLiteralHost(host: String): Boolean {
+    internal fun isDisallowedLiteralHost(host: String): Boolean {
         val h = host.trim('[', ']').lowercase(Locale.ROOT)
         if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h.endsWith(".internal")) return true
         parseEncodedIpv4(h)?.let { octets ->

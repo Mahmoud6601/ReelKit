@@ -376,4 +376,6 @@
     <string name="private_profile_posts_unavailable">This account is private. You can download the profile photo, or sign in with an approved follower account to view posts.</string>
     <string name="vault_biometric_short">Biometrics</string>
     <string name="instagram_hd_avatar_login_hint">Sign in to Instagram to load full 1080p HD profile photo</string>
+    <string name="instagram_open_login_form">Login form</string>
+    <string name="instagram_session_active">Instagram signed in</string>
 </resources>
